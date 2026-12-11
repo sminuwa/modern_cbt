@@ -1,0 +1,24 @@
+[package]
+name = "centre-manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CBT Centre Manager – native Windows administration application"
+authors = ["CBT Platform"]
+
+[lib]
+name = "centre_manager_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+cbt-common = { workspace = true }
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+dotenvy = { workspace = true }
+tokio = { workspace = true }

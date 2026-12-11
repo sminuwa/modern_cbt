@@ -1,0 +1,22 @@
+%%{init: {"theme": "neutral"}}%%
+sequenceDiagram
+  participant M as Master
+  participant R as Centre Runtime
+  participant O as Outbox
+  participant Mgr as Centre Manager
+
+  Note over M,R: Downstream
+  M->>R: Pull credentials / roster / signed package
+  R->>R: Verify signature + hash
+  R->>R: Materialize student-safe projections
+  Mgr->>R: Show Ready / sync status
+
+  Note over M,R: Upstream during/after exam
+  R->>O: Write domain change + outbox event same TX
+  O->>M: POST event Idempotency-Key
+  alt 2xx
+    M-->>O: Receipt
+    O->>O: Mark delivered + checkpoint
+  else retryable error
+    O->>O: Backoff and retry
+  end

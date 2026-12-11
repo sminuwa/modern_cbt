@@ -1,0 +1,20 @@
+%%{init: {"theme": "neutral"}}%%
+erDiagram
+  CENTRE_PROFILE ||--|| NETWORK_SETTINGS : configures
+  CENTRE_PROFILE ||--|| RUNTIME_SETTINGS : configures
+
+  WORKSTATION ||--o{ HARDWARE_DEVICE : has
+  WORKSTATION ||--o{ CANDIDATE_SESSION : hosts
+
+  IMPORTED_EXAM ||--o{ IMPORTED_SECTION : has
+  IMPORTED_SECTION ||--o{ IMPORTED_ITEM : has
+  IMPORTED_CANDIDATE ||--o{ CANDIDATE_SESSION : sits
+
+  EXAM_SITTING ||--o{ CANDIDATE_SESSION : includes
+  CANDIDATE_SESSION ||--o{ ATTENDANCE_RECORD : records
+  CANDIDATE_SESSION ||--|| ANSWER_SHEET : has
+  ANSWER_SHEET ||--o{ ANSWER_EVENT : appends
+  CANDIDATE_SESSION ||--o| LOCAL_SCORE : scored_as
+
+  OUTBOX_EVENT ||--o| SYNC_CHECKPOINT : advances
+  INBOUND_RECEIPT ||--o{ OUTBOX_EVENT : acknowledges

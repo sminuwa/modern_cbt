@@ -1,0 +1,10 @@
+[package]
+name = "centre-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CBT Centre Runtime local authentication (AdminBearer for Manager)"
+
+[dependencies]
+axum = { workspace = true }
+cbt-common = { workspace = true }

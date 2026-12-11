@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cbt.local/schemas/v1/packages/package-signature.json",
+  "title": "PackageSignature",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["package_id", "algorithm", "key_id", "signature", "signed_at"],
+  "properties": {
+    "package_id": { "$ref": "../common/uuid.json" },
+    "algorithm": {
+      "type": "string",
+      "enum": ["ed25519", "rsa-pss-sha256"]
+    },
+    "key_id": {
+      "type": "string",
+      "description": "Identifier of Master signing public key trusted by Runtime"
+    },
+    "signature": {
+      "type": "string",
+      "description": "Base64 signature over content_sha256 || package_id || version"
+    },
+    "signed_at": { "type": "string", "format": "date-time" },
+    "content_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}

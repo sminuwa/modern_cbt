@@ -1,0 +1,52 @@
+# Optional Docker stack for developers who prefer containers.
+# Local Homebrew Postgres/Redis also works — see docs/dev-setup.md.
+
+services:
+  postgres-master:
+    image: postgres:16-alpine
+    container_name: cbt-postgres-master
+    environment:
+      POSTGRES_DB: cbt_master
+      POSTGRES_USER: cbt
+      POSTGRES_PASSWORD: cbt
+    ports:
+      - "5432:5432"
+    volumes:
+      - cbt_master_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cbt -d cbt_master"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres-centre:
+    image: postgres:16-alpine
+    container_name: cbt-postgres-centre
+    environment:
+      POSTGRES_DB: cbt_centre
+      POSTGRES_USER: cbt
+      POSTGRES_PASSWORD: cbt
+    ports:
+      - "5433:5432"
+    volumes:
+      - cbt_centre_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cbt -d cbt_centre"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: cbt-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  cbt_master_pg:
+  cbt_centre_pg:

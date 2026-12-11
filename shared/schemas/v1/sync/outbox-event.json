@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cbt.local/schemas/v1/sync/outbox-event.json",
+  "title": "OutboxEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "centre_id", "stream", "type", "occurred_at", "payload"],
+  "properties": {
+    "event_id": { "$ref": "../common/uuid.json" },
+    "centre_id": { "$ref": "../common/uuid.json" },
+    "stream": {
+      "type": "string",
+      "enum": ["attendance", "answers", "scores", "incidents", "health", "inventory"]
+    },
+    "type": { "type": "string", "minLength": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "payload": { "type": "object" },
+    "idempotency_key": { "$ref": "../common/uuid.json" }
+  }
+}

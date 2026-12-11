@@ -1,0 +1,2 @@
+# Baseline clippy config for Phase 02. Tighten in later phases.
+msrv = "1.85.0"

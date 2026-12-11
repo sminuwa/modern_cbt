@@ -1,0 +1,11 @@
+[package]
+name = "cbt-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared CBT types, schemas, and utilities for Centre and Student Client"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }

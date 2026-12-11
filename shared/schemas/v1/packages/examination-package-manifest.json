@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cbt.local/schemas/v1/packages/examination-package-manifest.json",
+  "title": "ExaminationPackageManifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "package_id",
+    "examination_id",
+    "college_id",
+    "version",
+    "content_sha256",
+    "created_at",
+    "candidate_safe"
+  ],
+  "properties": {
+    "package_id": { "$ref": "../common/uuid.json" },
+    "examination_id": { "$ref": "../common/uuid.json" },
+    "college_id": { "$ref": "../common/uuid.json" },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "title": { "type": "string" },
+    "content_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "created_at": { "type": "string", "format": "date-time" },
+    "candidate_safe": {
+      "type": "boolean",
+      "description": "If true, package projection for candidate APIs excludes keys/marking schemes"
+    },
+    "assigned_centre_ids": {
+      "type": "array",
+      "items": { "$ref": "../common/uuid.json" }
+    },
+    "item_count": { "type": "integer", "minimum": 0 },
+    "duration_minutes": { "type": "integer", "minimum": 1 }
+  }
+}

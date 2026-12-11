@@ -1,0 +1,16 @@
+[package]
+name = "centre-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CBT Centre Runtime core types, config, and status DTOs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+url = "2"
+anyhow = { workspace = true }
+if-addrs = "0.13"
+sha2 = "0.10"
+hex = "0.4"

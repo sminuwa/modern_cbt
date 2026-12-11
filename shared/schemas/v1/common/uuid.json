@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cbt.local/schemas/v1/common/uuid.json",
+  "title": "Uuid",
+  "type": "string",
+  "format": "uuid",
+  "description": "RFC 4122 UUID in canonical string form"
+}

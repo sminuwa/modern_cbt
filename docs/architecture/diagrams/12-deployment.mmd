@@ -1,0 +1,38 @@
+%%{init: {"theme": "neutral"}}%%
+flowchart TB
+  subgraph ProdMaster["Production Master"]
+    LB[Load Balancer / TLS]
+    App1[Laravel App]
+    App2[Laravel App]
+    Workers[Queue Workers]
+    PDB[(PostgreSQL + replica)]
+    RDS[(Redis)]
+    LB --> App1
+    LB --> App2
+    App1 --> PDB
+    App2 --> PDB
+    Workers --> PDB
+    Workers --> RDS
+  end
+
+  subgraph ProdCentre["Production Centre"]
+    Host[Windows Centre Host]
+    Svc[Centre Runtime Service]
+    MDB[(Local PostgreSQL)]
+    Mgr[Centre Manager]
+    Host --> Svc
+    Host --> MDB
+    Host --> Mgr
+    Mgr --> Svc
+
+    subgraph Labs["Exam Workstations"]
+      W1[Student Client]
+      W2[Student Client]
+      Wn[Student Client]
+    end
+    W1 --> Svc
+    W2 --> Svc
+    Wn --> Svc
+  end
+
+  Svc <-->|443 HTTPS| LB

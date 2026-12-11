@@ -1,0 +1,25 @@
+%%{init: {"theme": "neutral"}}%%
+flowchart TB
+  Manager[Centre Manager UI\nTauri + Vue]
+
+  subgraph Runtime["Centre Runtime Windows Service"]
+    AdminAPI[Local Admin API]
+    PublicAPI[LAN HTTPS API]
+    WS[WebSocket Hub]
+    Sync[Sync Worker / Outbox]
+    Engine[Exam Engine]
+    Attend[Attendance]
+    Score[Local Scoring]
+    HW[Hardware Adapter Layer]
+  end
+
+  Manager --> AdminAPI
+  PublicAPI --> Engine
+  PublicAPI --> Attend
+  WS --> Engine
+  Engine --> Score
+  Attend --> HW
+  Sync --> Master[Master Cloud API]
+
+  Runtime --> DB[(Local PostgreSQL)]
+  Runtime --> Secrets[Secure Local Storage\ncreds + packages]

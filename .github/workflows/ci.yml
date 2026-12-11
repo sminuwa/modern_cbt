@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+
+jobs:
+  master-backend:
+    name: Master Backend (Laravel Rust)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: cbt_master_rust
+          POSTGRES_USER: cbt
+          POSTGRES_PASSWORD: cbt
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cbt -d cbt_master_rust"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: master/backend-rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: master/backend-rust
+      - name: Configure env
+        run: |
+          cp .env.example .env
+          sed -i 's|^APP_KEY=.*|APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=|' .env
+          sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgres://cbt:cbt@127.0.0.1:5432/cbt_master_rust|' .env
+      - run: cargo test --test api
+
+  master-frontend:
+    name: Master Frontend (Vue)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: master/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: master/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  rust-workspace:
+    name: Rust Workspace
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: cbt_centre
+          POSTGRES_USER: cbt
+          POSTGRES_PASSWORD: cbt
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cbt -d cbt_centre"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Install centre-manager UI deps
+        working-directory: centre/apps/centre-manager
+        run: npm ci
+      - name: Typecheck centre-manager
+        working-directory: centre/apps/centre-manager
+        run: npm run lint
+      - name: Install candidate-client UI deps
+        working-directory: client
+        run: npm ci
+      - name: Typecheck candidate-client
+        working-directory: client
+        run: npm run lint

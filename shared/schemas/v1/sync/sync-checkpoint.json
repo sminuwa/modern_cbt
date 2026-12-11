@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cbt.local/schemas/v1/sync/sync-checkpoint.json",
+  "title": "SyncCheckpoint",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["centre_id", "stream", "high_water_event_id", "updated_at"],
+  "properties": {
+    "centre_id": { "$ref": "../common/uuid.json" },
+    "stream": {
+      "type": "string",
+      "enum": ["attendance", "answers", "scores", "incidents", "health", "inventory"]
+    },
+    "high_water_event_id": { "$ref": "../common/uuid.json" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

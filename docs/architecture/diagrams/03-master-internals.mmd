@@ -1,0 +1,26 @@
+%%{init: {"theme": "neutral"}}%%
+flowchart LR
+  UI[Vue Admin UI] --> API[Laravel Application]
+
+  subgraph Domains["Laravel Domains"]
+    Auth[AuthN / AuthZ / Tenancy]
+    Academic[Academic + Students]
+    QBank[Question Bank]
+    Exams[Exams + Workflow]
+    Centres[Centres + Distribution]
+    Results[Results + Reporting]
+    Audit[Audit]
+  end
+
+  API --> Auth
+  API --> Academic
+  API --> QBank
+  API --> Exams
+  API --> Centres
+  API --> Results
+  API --> Audit
+
+  API --> Jobs[Queue Workers\nPackage signer / imports]
+  API --> DB[(PostgreSQL)]
+  Jobs --> Redis[(Redis)]
+  Jobs --> DB

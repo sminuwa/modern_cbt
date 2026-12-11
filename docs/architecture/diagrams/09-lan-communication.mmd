@@ -1,0 +1,21 @@
+%%{init: {"theme": "neutral"}}%%
+sequenceDiagram
+  participant C as Student Client
+  participant D as Discovery mDNS/UDP/QR
+  participant R as Centre Runtime
+
+  C->>D: Find Runtime advert
+  D-->>C: URL + cert fingerprint
+  C->>C: Pin endpoint after operator confirm
+  C->>R: Register workstation
+  R-->>C: Workstation credential
+  C->>R: Candidate login + attendance
+  R-->>C: Session token
+  C->>R: GET exam view
+  loop Answer saving
+    C->>C: Persist encrypted draft
+    C->>R: POST answers Idempotency-Key
+    R-->>C: ACK after DB persist
+  end
+  C->>R: Final submit
+  C<->>R: WSS heartbeats / signals

@@ -1,0 +1,285 @@
+openapi: 3.1.0
+info:
+  title: CBT Master Platform API
+  version: 1.0.0
+  description: |
+    Cloud API for institutional administration integrations and Centre Runtime sync.
+    Candidate Clients do not call this API during examinations.
+servers:
+  - url: https://{host}/api/v1
+    variables:
+      host:
+        default: master.example.edu
+tags:
+  - name: Health
+  - name: Centres
+  - name: Packages
+  - name: Sync
+  - name: Candidates
+  - name: Examinations
+paths:
+  /colleges/{collegeId}/candidates:
+    get:
+      tags: [Candidates]
+      summary: List candidates (paginated)
+      operationId: listCandidates
+      parameters:
+        - $ref: '#/components/parameters/CollegeId'
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: candidate_type
+          in: query
+          schema: { type: string, enum: [student, staff, applicant, external] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: per_page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        '200':
+          description: Paginated candidates
+    post:
+      tags: [Candidates]
+      summary: Create candidate
+      operationId: createCandidate
+      parameters:
+        - $ref: '#/components/parameters/CollegeId'
+      responses:
+        '201':
+          description: Created
+  /colleges/{collegeId}/examinations:
+    get:
+      tags: [Examinations]
+      summary: List examinations (paginated)
+      operationId: listExaminations
+      parameters:
+        - $ref: '#/components/parameters/CollegeId'
+      responses:
+        '200':
+          description: Paginated examinations
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness
+      operationId: masterHealth
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+  /centres/{centreId}/credentials/token:
+    post:
+      tags: [Centres]
+      summary: Exchange centre client credentials for access token
+      operationId: centreToken
+      parameters:
+        - $ref: '#/components/parameters/CentreId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id, client_secret]
+              properties:
+                client_id: { type: string }
+                client_secret: { type: string }
+      responses:
+        '200':
+          description: Access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessToken'
+        '401':
+          $ref: '#/components/responses/Error'
+  /packages:
+    get:
+      tags: [Packages]
+      summary: List packages assigned to authenticated centre
+      operationId: listPackages
+      security:
+        - CentreBearer: []
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Package list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PackageManifest'
+        '401':
+          $ref: '#/components/responses/Error'
+  /packages/{packageId}/download:
+    get:
+      tags: [Packages]
+      summary: Download signed package blob metadata + signature
+      operationId: downloadPackage
+      security:
+        - CentreBearer: []
+      parameters:
+        - name: packageId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Package download descriptor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageDownload'
+        '403':
+          $ref: '#/components/responses/Error'
+  /sync/events:
+    post:
+      tags: [Sync]
+      summary: Ingest centre outbox event
+      operationId: ingestSyncEvent
+      security:
+        - CentreBearer: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutboxEvent'
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receipt_id, event_id]
+                properties:
+                  receipt_id: { type: string, format: uuid }
+                  event_id: { type: string, format: uuid }
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    CentreBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    CollegeId:
+      name: collegeId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    CentreId:
+      name: centreId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Standard error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+  schemas:
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string, format: uuid }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  code: { type: string }
+                  message: { type: string }
+    AccessToken:
+      type: object
+      required: [access_token, token_type, expires_in, scopes]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer }
+        scopes:
+          type: array
+          items: { type: string }
+    PackageManifest:
+      type: object
+      required: [package_id, examination_id, college_id, version, content_sha256, created_at, candidate_safe]
+      properties:
+        package_id: { type: string, format: uuid }
+        examination_id: { type: string, format: uuid }
+        college_id: { type: string, format: uuid }
+        version: { type: string }
+        content_sha256: { type: string }
+        created_at: { type: string, format: date-time }
+        candidate_safe: { type: boolean }
+    PackageDownload:
+      type: object
+      required: [manifest, signature, download_url]
+      properties:
+        manifest:
+          $ref: '#/components/schemas/PackageManifest'
+        signature:
+          type: object
+          required: [package_id, algorithm, key_id, signature, signed_at]
+          properties:
+            package_id: { type: string, format: uuid }
+            algorithm: { type: string, enum: [ed25519, rsa-pss-sha256] }
+            key_id: { type: string }
+            signature: { type: string }
+            signed_at: { type: string, format: date-time }
+            content_sha256: { type: string }
+        download_url: { type: string, format: uri }
+    OutboxEvent:
+      type: object
+      required: [event_id, centre_id, stream, type, occurred_at, payload]
+      properties:
+        event_id: { type: string, format: uuid }
+        centre_id: { type: string, format: uuid }
+        stream:
+          type: string
+          enum: [attendance, answers, scores, incidents, health, inventory]
+        type: { type: string }
+        occurred_at: { type: string, format: date-time }
+        payload: { type: object, additionalProperties: true }
+        idempotency_key: { type: string, format: uuid }

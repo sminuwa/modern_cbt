@@ -1,0 +1,21 @@
+%%{init: {"theme": "neutral"}}%%
+flowchart TB
+  subgraph Internet["Trust: Public Internet"]
+    Users[Institutional Users]
+    Master[Master Platform]
+    Users -->|TLS + user auth| Master
+  end
+
+  subgraph Centre["Trust: Centre LAN"]
+    Manager[Centre Manager\nlocal admin]
+    Runtime[Centre Runtime]
+    Clients[Student Clients\nworkstation + session tokens]
+
+    Manager -->|loopback/admin auth| Runtime
+    Clients -->|pinned cert + workstation creds| Runtime
+  end
+
+  Runtime <-->|centre credentials + signed packages| Master
+
+  note1[Student tokens cannot call admin APIs]
+  note2[Postgres not exposed to workstations]

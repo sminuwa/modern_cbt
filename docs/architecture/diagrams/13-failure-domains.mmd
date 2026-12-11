@@ -1,0 +1,15 @@
+%%{init: {"theme": "neutral"}}%%
+flowchart TB
+  MasterOutage[Master cloud outage] -->|Exam continues offline| Runtime
+  RuntimeCrash[Runtime process crash] -->|Service auto-restart + DB restore| Runtime
+  ManagerCrash[Manager crash] -->|No exam impact| Runtime
+  ClientCrash[Student Client crash] -->|Reload drafts + reconcile| Client
+  LanDown[LAN partition Client-Runtime] -->|Exam blocked on that PC| Incident
+  DbLoss[Centre DB loss] -->|Restore backup / halt sittings| Ops
+  DeviceFail[Fingerprint device fail] -->|Manual attendance fallback| Attend
+
+  Runtime[Centre Runtime]
+  Client[Student Client]
+  Incident[Incident workflow]
+  Ops[Ops restore]
+  Attend[Attendance fallback]

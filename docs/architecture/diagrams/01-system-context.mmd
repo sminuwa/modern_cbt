@@ -1,0 +1,21 @@
+%%{init: {"theme": "neutral"}}%%
+flowchart TB
+  subgraph Actors
+    Admin[College Admin / Exam Officer]
+    Lecturer[Lecturer]
+    CentreOp[Centre Operator]
+    Student[Student Candidate]
+  end
+
+  Master[Master Platform\nLaravel + Vue 3\nCloud]
+  Manager[Centre Manager\nTauri + Vue 3]
+  Runtime[Centre Runtime\nRust + Axum\nWindows Service]
+  Client[Student Client\nTauri + Vue 3]
+
+  Admin --> Master
+  Lecturer --> Master
+  CentreOp --> Manager
+  Manager --> Runtime
+  Student --> Client
+  Client --> Runtime
+  Runtime <-->|HTTPS sync| Master

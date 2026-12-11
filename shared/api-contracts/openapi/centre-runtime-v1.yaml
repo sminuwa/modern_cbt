@@ -1,0 +1,289 @@
+openapi: 3.1.0
+info:
+  title: CBT Centre Runtime LAN API
+  version: 1.0.0
+  description: |
+    Local examination API for Candidate Clients and Centre Manager.
+    Answer keys and marking schemes are never returned on candidate routes.
+servers:
+  - url: https://{host}:8443/v1
+    variables:
+      host:
+        default: 192.168.1.10
+tags:
+  - name: Health
+  - name: Workstations
+  - name: Sessions
+  - name: Admin
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness
+      operationId: runtimeHealth
+      responses:
+        '200':
+          description: OK
+          content:
+            text/plain:
+              schema: { type: string, example: ok }
+  /status:
+    get:
+      tags: [Health]
+      summary: Runtime status
+      operationId: runtimeStatus
+      responses:
+        '200':
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, status]
+                properties:
+                  service: { type: string }
+                  status: { type: string }
+                  instance_id: { type: string, format: uuid }
+                  phase: { type: string }
+                  version: { type: string }
+                  uptime_secs: { type: integer }
+                  bind: { type: string }
+  /ready:
+    get:
+      tags: [Health]
+      summary: Readiness (database)
+      operationId: runtimeReady
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ready, database]
+                properties:
+                  ready: { type: boolean }
+                  database:
+                    type: object
+                    properties:
+                      ok: { type: boolean }
+                      detail: { type: string }
+        '503':
+          description: Not ready
+  /workstations/register:
+    post:
+      tags: [Workstations]
+      summary: Register workstation
+      operationId: registerWorkstation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hostname, fingerprint]
+              properties:
+                hostname: { type: string }
+                fingerprint: { type: string, description: Client TLS/cert pin material }
+      responses:
+        '201':
+          description: Registered / pending approval
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkstationCredentials'
+        default:
+          $ref: '#/components/responses/Error'
+  /sessions/login:
+    post:
+      tags: [Sessions]
+      summary: Candidate login
+      operationId: candidateLogin
+      security:
+        - WorkstationBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [candidate_identifier, sitting_id]
+              properties:
+                candidate_identifier: { type: string }
+                sitting_id: { type: string, format: uuid }
+                biometric_proof: { type: string, description: Opaque attendance proof reference }
+      responses:
+        '200':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateSession'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /sessions/{sessionId}/exam:
+    get:
+      tags: [Sessions]
+      summary: Candidate-safe exam view
+      operationId: getCandidateExam
+      security:
+        - SessionBearer: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Candidate-safe exam payload (no answer keys)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateExamView'
+        '403':
+          $ref: '#/components/responses/Error'
+  /sessions/{sessionId}/answers:
+    post:
+      tags: [Sessions]
+      summary: Submit answer events
+      operationId: postAnswers
+      security:
+        - SessionBearer: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [events]
+              properties:
+                events:
+                  type: array
+                  items:
+                    type: object
+                    required: [event_id, question_id, occurred_at]
+                    properties:
+                      event_id: { type: string, format: uuid }
+                      question_id: { type: string, format: uuid }
+                      response: {}
+                      occurred_at: { type: string, format: date-time }
+      responses:
+        '202':
+          description: Accepted after durable persist
+        '409':
+          $ref: '#/components/responses/Error'
+  /admin/runtime:
+    get:
+      tags: [Admin]
+      summary: Admin runtime overview (Manager only)
+      operationId: adminRuntime
+      security:
+        - AdminBearer: []
+      responses:
+        '200':
+          description: Admin status
+        '403':
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    WorkstationBearer:
+      type: http
+      scheme: bearer
+    SessionBearer:
+      type: http
+      scheme: bearer
+    AdminBearer:
+      type: http
+      scheme: bearer
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Standard error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+  schemas:
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string, format: uuid }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  code: { type: string }
+                  message: { type: string }
+    WorkstationCredentials:
+      type: object
+      required: [workstation_id, centre_id, token, issued_at, expires_at]
+      properties:
+        workstation_id: { type: string, format: uuid }
+        centre_id: { type: string, format: uuid }
+        token: { type: string }
+        issued_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        status: { type: string, enum: [pending, approved, revoked] }
+    CandidateSession:
+      type: object
+      required: [session_id, candidate_id, sitting_id, workstation_id, access_token, expires_at]
+      properties:
+        session_id: { type: string, format: uuid }
+        candidate_id: { type: string, format: uuid }
+        sitting_id: { type: string, format: uuid }
+        workstation_id: { type: string, format: uuid }
+        access_token: { type: string }
+        expires_at: { type: string, format: date-time }
+        permissions:
+          type: array
+          items:
+            type: string
+            enum: [exam:read, answers:write, attendance:write, submit]
+    CandidateExamView:
+      type: object
+      required: [sitting_id, examination_id, title, items]
+      description: Must not include correct answers, keys, or marking schemes
+      properties:
+        sitting_id: { type: string, format: uuid }
+        examination_id: { type: string, format: uuid }
+        title: { type: string }
+        duration_minutes: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [question_id, stem]
+            properties:
+              question_id: { type: string, format: uuid }
+              stem: { type: string }
+              options:
+                type: array
+                items:
+                  type: object
+                  required: [id, label]
+                  properties:
+                    id: { type: string }
+                    label: { type: string }
+              # intentionally no correct_option / marks fields

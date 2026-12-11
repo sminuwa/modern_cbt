@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+    "centre/apps/centre-runtime",
+    "centre/apps/centre-manager/src-tauri",
+    "centre/crates/cbt-common",
+    "centre/crates/centre-core",
+    "centre/crates/centre-auth",
+    "centre/crates/centre-sync",
+    "client/src-tauri",
+]
+# Laravel Rust Master uses edition 2024 / its own dependency graph — keep out of this workspace.
+exclude = [
+    "master/backend-rust",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Proprietary"
+
+[workspace.dependencies]
+cbt-common = { path = "centre/crates/cbt-common" }
+centre-core = { path = "centre/crates/centre-core" }
+centre-auth = { path = "centre/crates/centre-auth" }
+centre-sync = { path = "centre/crates/centre-sync" }
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["ws"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "uuid", "chrono", "migrate"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+anyhow = "1"
+dotenvy = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[profile.release]
+codegen-units = 1
+lto = true

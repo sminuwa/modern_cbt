@@ -1,0 +1,329 @@
+/*
+ * Select2 closed control = pixel match to .control / select.control
+ * Override Select2 defaults (height:28px, padding-left:8px, line-height:28px, color:#444).
+ */
+
+.select2-container {
+  width: 100% !important;
+  display: block !important;
+  font-family: var(--font-sans);
+  box-sizing: border-box;
+  vertical-align: middle;
+}
+
+.select2-container *,
+.select2-container *::before,
+.select2-container *::after {
+  box-sizing: border-box;
+}
+
+/* Outer shell — same as .control */
+.select2-container .select2-selection--single,
+.select2-container--default .select2-selection--single {
+  display: flex !important;
+  align-items: center !important;
+  width: 100%;
+  height: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
+  margin: 0;
+  border: 1px solid var(--color-line-strong) !important;
+  border-radius: var(--radius-control) !important;
+  background-color: var(--color-panel) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236b7c95' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 12px center !important;
+  background-size: 14px !important;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 65%, transparent),
+    0 1px 2px color-mix(in srgb, var(--color-navy-950) 4%, transparent) !important;
+  outline: none !important;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
+  user-select: none;
+}
+
+.dark .select2-container .select2-selection--single,
+.dark .select2-container--default .select2-selection--single {
+  background-color: color-mix(in srgb, var(--color-panel) 92%, black) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238fa4c4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 5%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.28) !important;
+}
+
+/* Text — same as input.control content */
+.select2-container .select2-selection--single .select2-selection__rendered,
+.select2-container--default .select2-selection--single .select2-selection__rendered {
+  display: block !important;
+  flex: 1 1 auto;
+  width: 100% !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  margin: 0 !important;
+  padding: 0 38px 0 13px !important;
+  color: var(--color-ink) !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.01em !important;
+  line-height: 38px !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+.select2-container--default .select2-selection--single .select2-selection__placeholder {
+  color: color-mix(in srgb, var(--color-faint) 88%, transparent) !important;
+  font-weight: 400 !important;
+}
+
+/* Hide Select2 chrome that native selects don’t have */
+.select2-container--default .select2-selection--single .select2-selection__arrow {
+  display: none !important;
+}
+
+.select2-container--default .select2-selection--single .select2-selection__clear {
+  display: none !important;
+}
+
+.select2-container--default:hover .select2-selection--single:not(.select2-selection--disabled) {
+  border-color: color-mix(in srgb, var(--color-azure-600) 35%, var(--color-line-strong)) !important;
+}
+
+.select2-container--default.select2-container--focus .select2-selection--single,
+.select2-container--default.select2-container--open .select2-selection--single {
+  border-color: var(--color-azure-600) !important;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--color-azure-600) 18%, transparent),
+    inset 0 1px 0 color-mix(in srgb, white 40%, transparent) !important;
+}
+
+.select2-container--default.select2-container--disabled .select2-selection--single,
+.select2-container--default .select2-selection--single.select2-selection--disabled {
+  cursor: not-allowed !important;
+  opacity: 0.55 !important;
+  background-color: color-mix(in srgb, var(--color-canvas) 70%, var(--color-panel)) !important;
+  box-shadow: none !important;
+}
+
+/* Multi-select — same shell language as .control */
+.select2-container .select2-selection--multiple,
+.select2-container--default .select2-selection--multiple {
+  min-height: 40px !important;
+  margin: 0;
+  padding: 4px 10px !important;
+  border: 1px solid var(--color-line-strong) !important;
+  border-radius: var(--radius-control) !important;
+  background-color: var(--color-panel) !important;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 65%, transparent),
+    0 1px 2px color-mix(in srgb, var(--color-navy-950) 4%, transparent) !important;
+  cursor: pointer;
+}
+
+.dark .select2-container .select2-selection--multiple,
+.dark .select2-container--default .select2-selection--multiple {
+  background-color: color-mix(in srgb, var(--color-panel) 92%, black) !important;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 5%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.28) !important;
+}
+
+.select2-container--default .select2-selection--multiple .select2-selection__rendered {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 4px !important;
+  padding: 0 !important;
+  color: var(--color-ink) !important;
+}
+
+.select2-container--default .select2-selection--multiple .select2-selection__choice {
+  margin: 0 !important;
+  padding: 2px 8px !important;
+  border: 1px solid var(--color-line) !important;
+  border-radius: calc(var(--radius-control) - 2px) !important;
+  background: color-mix(in srgb, var(--color-canvas) 80%, var(--color-panel)) !important;
+  color: var(--color-ink) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  line-height: 1.4 !important;
+}
+
+.select2-container--default .select2-selection--multiple .select2-selection__choice__remove {
+  margin-right: 4px !important;
+  color: var(--color-muted) !important;
+}
+
+.select2-container--default .select2-selection--multiple .select2-selection__placeholder {
+  margin: 4px 0 !important;
+  color: color-mix(in srgb, var(--color-faint) 88%, transparent) !important;
+  font-weight: 400 !important;
+}
+
+.select2-container--default .select2-selection--multiple .select2-search--inline .select2-search__field {
+  margin: 4px 0 !important;
+  color: var(--color-ink) !important;
+  font-size: 14px !important;
+}
+
+.select2-container--default:hover .select2-selection--multiple:not(.select2-selection--disabled) {
+  border-color: color-mix(in srgb, var(--color-azure-600) 35%, var(--color-line-strong)) !important;
+}
+
+.select2-container--default.select2-container--focus .select2-selection--multiple,
+.select2-container--default.select2-container--open .select2-selection--multiple {
+  border-color: var(--color-azure-600) !important;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--color-azure-600) 18%, transparent),
+    inset 0 1px 0 color-mix(in srgb, white 40%, transparent) !important;
+}
+
+.select2-container--default.select2-container--disabled .select2-selection--multiple,
+.select2-container--default .select2-selection--multiple.select2-selection--disabled {
+  cursor: not-allowed !important;
+  opacity: 0.55 !important;
+  background-color: color-mix(in srgb, var(--color-canvas) 70%, var(--color-panel)) !important;
+  box-shadow: none !important;
+}
+
+/*
+ * Open Select2 must sit above AppModal (z-[80]). Raise the open container and
+ * any dropdown appended under a modal dialog.
+ */
+.select2-container--open,
+.modal-dialog .select2-container--open {
+  z-index: 10060 !important;
+}
+
+/* Dropdown */
+.select2-dropdown,
+.modal-dialog .select2-dropdown {
+  margin-top: 4px;
+  border: 1px solid var(--color-line) !important;
+  border-radius: var(--radius-control) !important;
+  background: var(--color-panel) !important;
+  box-shadow: var(--shadow-menu) !important;
+  overflow: hidden;
+  z-index: 10060;
+}
+
+.select2-container--default .select2-search--dropdown {
+  padding: 8px;
+}
+
+.select2-container--default .select2-search--dropdown .select2-search__field {
+  min-height: 40px !important;
+  width: 100% !important;
+  border: 1px solid var(--color-line-strong) !important;
+  border-radius: var(--radius-control) !important;
+  background-color: var(--color-panel) !important;
+  color: var(--color-ink) !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.01em !important;
+  padding: 0 13px !important;
+  outline: none !important;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 65%, transparent),
+    0 1px 2px color-mix(in srgb, var(--color-navy-950) 4%, transparent) !important;
+}
+
+.select2-container--default .select2-search--dropdown .select2-search__field:focus {
+  border-color: var(--color-azure-600) !important;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--color-azure-600) 18%, transparent),
+    inset 0 1px 0 color-mix(in srgb, white 40%, transparent) !important;
+}
+
+.select2-results__options {
+  max-height: 260px;
+  padding: 4px;
+}
+
+.select2-container--default .select2-results__option {
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--color-ink);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.select2-container--default .select2-results__option--highlighted.select2-results__option--selectable {
+  background: var(--color-azure-50);
+  color: var(--color-azure-700);
+}
+
+.select2-container--default .select2-results__option--selected {
+  background: color-mix(in srgb, var(--color-azure-50) 80%, var(--color-panel));
+  color: var(--color-ink);
+  font-weight: 500;
+}
+
+.select2-container--default .select2-results__option--selected.select2-results__option--highlighted {
+  background: var(--color-azure-50);
+  color: var(--color-azure-700);
+}
+
+.select2-container--default .select2-results__option[aria-disabled='true'] {
+  color: var(--color-faint);
+}
+
+/* Compact toolbar / page-size — match .dt-page-size-select */
+.select2-container.select2-compact .select2-selection--single,
+.dt-page-size .select2-container .select2-selection--single,
+.list-toolbar .select2-container .select2-selection--single {
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  border-radius: 9px !important;
+  background-position: right 10px center !important;
+  background-size: 12px !important;
+}
+
+.select2-container.select2-compact .select2-selection--single .select2-selection__rendered,
+.dt-page-size .select2-container .select2-selection--single .select2-selection__rendered,
+.list-toolbar .select2-container .select2-selection--single .select2-selection__rendered {
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 0 28px 0 10px !important;
+  font-size: 12.5px !important;
+  line-height: 30px !important;
+}
+
+select.select2-hidden-accessible + .select2-container {
+  margin: 0;
+  display: block !important;
+}
+
+/*
+ * Native <select class="control"> styles otherwise keep a full-size
+ * clickable select sitting on top of Select2 (two dropdowns).
+ */
+select.select2-hidden-accessible,
+select.control.select2-hidden-accessible {
+  position: absolute !important;
+  left: 0 !important;
+  top: 0 !important;
+  z-index: -1 !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
+  max-width: 1px !important;
+  max-height: 1px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  clip-path: inset(50%) !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  background: transparent none !important;
+  box-shadow: none !important;
+  appearance: none !important;
+}

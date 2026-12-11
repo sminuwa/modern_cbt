@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cbt.local/schemas/v1/auth/candidate-session.json",
+  "title": "CandidateSession",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["session_id", "candidate_id", "sitting_id", "workstation_id", "access_token", "expires_at"],
+  "properties": {
+    "session_id": { "$ref": "../common/uuid.json" },
+    "candidate_id": { "$ref": "../common/uuid.json" },
+    "sitting_id": { "$ref": "../common/uuid.json" },
+    "workstation_id": { "$ref": "../common/uuid.json" },
+    "access_token": { "type": "string", "minLength": 32 },
+    "expires_at": { "type": "string", "format": "date-time" },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["exam:read", "answers:write", "attendance:write", "submit"]
+      }
+    }
+  },
+  "description": "Candidate session tokens authorize candidate APIs only. Never include answer keys or admin scopes."
+}

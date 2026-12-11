@@ -1,0 +1,17 @@
+%%{init: {"theme": "neutral"}}%%
+stateDiagram-v2
+  [*] --> Draft
+  Draft --> Review
+  Review --> Approved
+  Review --> Draft: changes requested
+  Approved --> Published
+  Published --> Distributed: centre assignment
+  Distributed --> Ready: package verified at centre
+  Ready --> Attendance
+  Attendance --> InProgress
+  InProgress --> Submitted
+  Submitted --> LocalScoring
+  LocalScoring --> SyncedToMaster
+  SyncedToMaster --> Moderated
+  Moderated --> Released
+  Released --> [*]

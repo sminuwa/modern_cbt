@@ -1,0 +1,21 @@
+%%{init: {"theme": "neutral"}}%%
+flowchart TB
+  UI[Vue Exam UI] --> Core[Rust Core]
+
+  subgraph CoreParts["Rust Core"]
+    Net[API + WS Client]
+    Store[Encrypted Draft Store]
+    Devices[Device Bridges]
+    Lock[Lockdown / Watchdog Hooks]
+  end
+
+  Core --> Net
+  Core --> Store
+  Core --> Devices
+  Core --> Lock
+
+  Devices --> FP[Fingerprint Adapter]
+  Devices --> Cam[Camera Adapter]
+  Devices --> Sim[Simulated Adapters\ndev/CI]
+
+  Net -->|LAN HTTPS/WSS| Runtime[Centre Runtime]

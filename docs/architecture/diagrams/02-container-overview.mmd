@@ -1,0 +1,28 @@
+%%{init: {"theme": "neutral"}}%%
+flowchart TB
+  subgraph Cloud["Cloud"]
+    FE[Master Frontend\nVue 3 + TS]
+    API[Master Backend\nLaravel API]
+    MDB[(Master PostgreSQL)]
+    Redis[(Redis)]
+    FE --> API
+    API --> MDB
+    API --> Redis
+  end
+
+  subgraph Centre["Examination Centre LAN"]
+    Manager[Centre Manager\nTauri]
+    Runtime[Centre Runtime\nAxum Service]
+    CDB[(Centre PostgreSQL)]
+    Manager -->|Loopback admin API| Runtime
+    Runtime --> CDB
+
+    subgraph Workstations
+      SC1[Student Client]
+      SC2[Student Client]
+    end
+    SC1 -->|HTTPS + WSS| Runtime
+    SC2 -->|HTTPS + WSS| Runtime
+  end
+
+  Runtime <-->|Signed packages / results| API

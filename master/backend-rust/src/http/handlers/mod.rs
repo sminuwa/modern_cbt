@@ -1,0 +1,16 @@
+pub mod academic;
+pub mod audit_logs;
+pub mod auth;
+pub mod candidates;
+pub mod centre_sync;
+pub mod centres;
+pub mod college_users;
+pub mod colleges;
+pub mod eligibility;
+pub mod examinations;
+pub mod health;
+pub mod question_banks;
+pub mod questions;
+pub mod registrations;
+pub mod roles;
+pub mod welcome;

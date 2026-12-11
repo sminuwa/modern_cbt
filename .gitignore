@@ -1,0 +1,52 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Archived PHP Master (pathfinder)
+archive/laravel-php-master/vendor/
+archive/laravel-php-master/node_modules/
+archive/laravel-php-master/public/build/
+archive/laravel-php-master/public/hot
+archive/laravel-php-master/storage/*.key
+archive/laravel-php-master/storage/pail/
+archive/laravel-php-master/.env
+archive/laravel-php-master/.phpunit.result.cache
+archive/laravel-php-master/database/*.sqlite
+
+# Laravel Rust Master
+master/backend-rust/target/
+master/backend-rust/.env
+
+# Vue frontend
+master/frontend/node_modules/
+master/frontend/dist/
+
+# Rust workspace
+/target/
+**/*.rs.bk
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+**/sync_credentials.json
+
+# Logs
+*.log
+npm-debug.log*
+
+# Node modules / build output (workspace-wide)
+**/node_modules/
+**/dist/
+
+# Local / temp artifacts
+data/
+detect_*.json
+detect_*.txt
+*.zip
+.impeccable/
+
+# Tauri / JS apps
+centre/apps/centre-runtime/.env

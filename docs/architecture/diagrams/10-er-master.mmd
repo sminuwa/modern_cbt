@@ -1,0 +1,27 @@
+%%{init: {"theme": "neutral"}}%%
+erDiagram
+  COLLEGE ||--o{ USER_MEMBERSHIP : has
+  USER ||--o{ USER_MEMBERSHIP : has
+  COLLEGE ||--o{ FACULTY : has
+  FACULTY ||--o{ DEPARTMENT : has
+  DEPARTMENT ||--o{ PROGRAMME : has
+  PROGRAMME ||--o{ COURSE : has
+  COLLEGE ||--o{ STUDENT : has
+  STUDENT }o--o{ COURSE : enrolled_in
+
+  COLLEGE ||--o{ QUESTION_BANK : owns
+  QUESTION_BANK ||--o{ QUESTION : contains
+  QUESTION ||--o{ QUESTION_OPTION : has
+
+  COLLEGE ||--o{ EXAMINATION : owns
+  EXAMINATION ||--o{ EXAM_SECTION : has
+  EXAM_SECTION ||--o{ EXAM_QUESTION : has
+  EXAM_QUESTION }o--|| QUESTION : references
+  EXAMINATION ||--o{ EXAM_PUBLICATION : publishes
+  EXAM_PUBLICATION ||--o{ EXAMINATION_PACKAGE : packages
+  EXAM_PUBLICATION ||--o{ EXAM_CENTRE_ASSIGNMENT : assigns
+
+  CENTRE ||--o{ EXAM_CENTRE_ASSIGNMENT : receives
+  CENTRE ||--o{ CENTRE_CREDENTIAL : holds
+  CENTRE ||--o{ CENTRE_COLLEGE_LINK : serves
+  COLLEGE ||--o{ CENTRE_COLLEGE_LINK : linked
