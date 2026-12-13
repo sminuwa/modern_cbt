@@ -17,7 +17,6 @@ import {
   HardDrive,
   KeyRound,
   LayoutDashboard,
-  Maximize2,
   Monitor,
   EllipsisVertical,
   PenLine,
@@ -86,8 +85,7 @@ const nav: {
     id: "backup",
     label: "Backup",
     icon: Archive,
-    soon: true,
-    blurb: "Coming later.",
+    blurb: "Operational centre state only — examination question packages are never archived.",
   },
 ];
 
@@ -191,6 +189,13 @@ const settingsBusy = ref(false);
 const settingsNotice = ref("");
 const opsBusy = ref(false);
 const opsNotice = ref("");
+const backupBusy = ref(false);
+const backupNotice = ref("");
+const backupStatus = ref<Record<string, unknown> | null>(null);
+const backups = ref<Array<Record<string, unknown>>>([]);
+const showBackupRestoreConfirm = ref(false);
+const showBackupDeleteConfirm = ref(false);
+const backupTargetId = ref("");
 const hwForm = ref({
   kind: "webcam",
   manufacturer: "",
@@ -934,6 +939,14 @@ const settingsSupport = computed(() => {
 const settingsCloudLabel = computed(() => {
   if (!centreLinked.value) return "Not linked";
   return masterOnline.value ? "Online" : "Offline";
+});
+const settingsMonitoringLabel = computed(() => {
+  const cam = attendanceCameraEnabled.value;
+  const full = examFullscreenEnabled.value;
+  if (cam && full) return "Both on";
+  if (cam) return "Webcam";
+  if (full) return "Fullscreen";
+  return "Off";
 });
 function hardwareKindLabel(kind: unknown): string {
   switch (String(kind || "")) {
@@ -1763,6 +1776,162 @@ async function resolveIncident(incidentId: string) {
   }
 }
 
+function formatBackupBytes(n: unknown): string {
+  const bytes = Number(n ?? 0);
+  if (!Number.isFinite(bytes) || bytes <= 0) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatBackupWhen(raw: unknown): { primary: string; secondary: string } {
+  const value = String(raw || "").trim();
+  if (!value) return { primary: "—", secondary: "" };
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return { primary: value, secondary: "" };
+  const primary = d.toLocaleString(undefined, {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const secondary = d.toLocaleString(undefined, {
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  return { primary, secondary };
+}
+
+const backupRows = computed(() =>
+  backups.value.map((row) => {
+    const when = formatBackupWhen(row.created_at);
+    return {
+      id: String(row.id || ""),
+      bytes: row.bytes,
+      tables: row.tables,
+      notes: row.notes,
+      whenPrimary: when.primary,
+      whenSecondary: when.secondary,
+    };
+  }),
+);
+
+const backupHeadline = computed(() => {
+  const count = backups.value.length;
+  if (count === 0) return "No backups yet";
+  if (count === 1) return "1 operational backup";
+  return `${count} operational backups`;
+});
+
+const backupSupport = computed(() => {
+  if (!runtimeOk.value) {
+    return "Start the exam service to create or restore operational backups.";
+  }
+  if (candidatesWritingCount.value > 0) {
+    return "Backup and restore are blocked while candidates are still writing.";
+  }
+  return "Saves centre ops data and attendance photos. Question papers are never included — re-download from Cloud after restore.";
+});
+
+async function loadBackup(opts?: { quiet?: boolean }) {
+  const quiet = opts?.quiet === true;
+  if (!quiet) backupBusy.value = true;
+  try {
+    const [statusPayload, listPayload] = await Promise.all([
+      invoke<Record<string, unknown>>("backup_status"),
+      invoke<Record<string, unknown>>("backup_list"),
+    ]);
+    backupStatus.value =
+      (statusPayload.data as Record<string, unknown>) || statusPayload;
+    backups.value =
+      (listPayload.data as Array<Record<string, unknown>>) || [];
+    if (!quiet) backupNotice.value = "";
+  } catch (e) {
+    if (!quiet) error.value = String(e);
+  } finally {
+    if (!quiet) backupBusy.value = false;
+  }
+}
+
+async function createBackup() {
+  if (candidatesWritingCount.value > 0) {
+    error.value = "Cannot create a backup while candidates are still writing.";
+    return;
+  }
+  backupBusy.value = true;
+  backupNotice.value = "";
+  error.value = "";
+  try {
+    await invoke("backup_create", { notes: null });
+    backupNotice.value =
+      "Backup created. Examination question packages were excluded by design.";
+    await loadBackup({ quiet: true });
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    backupBusy.value = false;
+  }
+}
+
+function askRestoreBackup(id: string) {
+  backupTargetId.value = id;
+  showBackupRestoreConfirm.value = true;
+}
+
+function askDeleteBackup(id: string) {
+  backupTargetId.value = id;
+  showBackupDeleteConfirm.value = true;
+}
+
+async function confirmRestoreBackup() {
+  const id = backupTargetId.value;
+  if (!id) return;
+  backupBusy.value = true;
+  backupNotice.value = "";
+  error.value = "";
+  try {
+    const payload = await invoke<Record<string, unknown>>("backup_restore", { id });
+    const data = (payload.data as Record<string, unknown>) || payload;
+    const next = String(data.next_step || "");
+    backupNotice.value = next
+      ? `Restore finished. ${next}`
+      : "Restore finished. Re-download examinations from Cloud.";
+    showBackupRestoreConfirm.value = false;
+    backupTargetId.value = "";
+    await Promise.all([
+      loadBackup({ quiet: true }),
+      loadOps({ quiet: true }).catch(() => {}),
+      loadSync({ quiet: true }).catch(() => {}),
+    ]);
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    backupBusy.value = false;
+  }
+}
+
+async function confirmDeleteBackup() {
+  const id = backupTargetId.value;
+  if (!id) return;
+  backupBusy.value = true;
+  backupNotice.value = "";
+  error.value = "";
+  try {
+    await invoke("backup_delete", { id });
+    backupNotice.value = "Backup deleted.";
+    showBackupDeleteConfirm.value = false;
+    backupTargetId.value = "";
+    await loadBackup({ quiet: true });
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    backupBusy.value = false;
+  }
+}
+
 async function loadCentreSettings(opts?: { quiet?: boolean }) {
   const quiet = opts?.quiet === true;
   if (!quiet) settingsBusy.value = true;
@@ -2101,6 +2270,9 @@ async function refresh(opts?: { silent?: boolean }) {
     if (active.value === "logs") {
       await loadReports({ quiet: true }).catch(() => {});
     }
+    if (active.value === "backup") {
+      await loadBackup({ quiet: true }).catch(() => {});
+    }
   } finally {
     if (!silent) {
       refreshing.value = false;
@@ -2137,6 +2309,10 @@ async function selectNav(
   if (id === "logs") {
     reportsFocus.value = opts?.reportsFocus ?? "attendance";
     await loadReports();
+  }
+  if (id === "backup") {
+    await loadOps({ quiet: true }).catch(() => {});
+    await loadBackup();
   }
   if (id === "overview") {
     await loadNetwork().catch(() => {});
@@ -2240,7 +2416,8 @@ onUnmounted(() => {
             active !== 'runtime' &&
             active !== 'exams' &&
             active !== 'hardware' &&
-            active !== 'logs'
+            active !== 'logs' &&
+            active !== 'backup'
           "
         >
           <h1>{{ activeNav.label }}</h1>
@@ -3387,29 +3564,17 @@ onUnmounted(() => {
             type="button"
             class="home-metric"
             :class="[
-              attendanceCameraEnabled ? 'tone-green' : 'tone-sky',
+              attendanceCameraEnabled || examFullscreenEnabled
+                ? 'tone-green'
+                : 'tone-sky',
               { 'is-active': settingsFocus === 'monitoring' },
             ]"
             :aria-pressed="settingsFocus === 'monitoring'"
             @click="settingsFocus = 'monitoring'"
           >
             <span class="home-metric-icon"><Camera :size="16" /></span>
-            <strong>{{ attendanceCameraEnabled ? "On" : "Off" }}</strong>
-            <span>Webcam</span>
-          </button>
-          <button
-            type="button"
-            class="home-metric"
-            :class="[
-              examFullscreenEnabled ? 'tone-green' : 'tone-sky',
-              { 'is-active': settingsFocus === 'monitoring' },
-            ]"
-            :aria-pressed="settingsFocus === 'monitoring'"
-            @click="settingsFocus = 'monitoring'"
-          >
-            <span class="home-metric-icon"><Maximize2 :size="16" /></span>
-            <strong>{{ examFullscreenEnabled ? "On" : "Off" }}</strong>
-            <span>Fullscreen</span>
+            <strong>{{ settingsMonitoringLabel }}</strong>
+            <span>Exam monitoring</span>
           </button>
           <button
             type="button"
@@ -4150,6 +4315,176 @@ onUnmounted(() => {
         </section>
       </section>
 
+      <!-- BACKUP -->
+      <section v-else-if="active === 'backup'" class="settings-dash exams-page">
+        <header class="home-hero pcs-hero settings-hero">
+          <div class="home-hero-copy">
+            <p class="home-greeting">Backup</p>
+            <h1>{{ backupHeadline }}</h1>
+            <p class="home-hero-lede">{{ backupSupport }}</p>
+            <p v-if="backupNotice" class="inline-ok">{{ backupNotice }}</p>
+            <div class="home-hero-actions exams-hero-actions">
+              <button
+                type="button"
+                class="btn btn-primary"
+                :disabled="
+                  backupBusy ||
+                  !runtimeOk ||
+                  candidatesWritingCount > 0 ||
+                  refreshing
+                "
+                @click="createBackup"
+              >
+                <Archive :size="15" aria-hidden="true" />
+                Create backup
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :disabled="backupBusy || refreshing"
+                @click="loadBackup"
+              >
+                <RotateCcw
+                  :size="15"
+                  :class="{ spin: backupBusy }"
+                  aria-hidden="true"
+                />
+                Refresh
+              </button>
+            </div>
+          </div>
+          <div class="home-hero-art" aria-hidden="true">
+            <div class="network-hero-stage exams-hero-stage">
+              <Archive :size="42" stroke-width="1.7" />
+              <span
+                class="home-hero-stage-check"
+                :class="{ off: backups.length === 0 }"
+              >
+                <Check v-if="backups.length" :size="16" stroke-width="3" />
+                <X v-else :size="14" stroke-width="3" />
+              </span>
+            </div>
+          </div>
+        </header>
+
+        <div class="home-metrics exams-metrics settings-metrics">
+          <div
+            class="home-metric"
+            :class="backups.length ? 'tone-green' : 'tone-sky'"
+          >
+            <span class="home-metric-icon"><Archive :size="16" /></span>
+            <strong>{{ backups.length }}</strong>
+            <span>Saved</span>
+          </div>
+          <div class="home-metric tone-blue">
+            <span class="home-metric-icon"><HardDrive :size="16" /></span>
+            <strong>{{
+              formatBackupBytes(
+                backups.reduce((sum, b) => sum + Number(b.bytes || 0), 0),
+              )
+            }}</strong>
+            <span>On disk</span>
+          </div>
+          <div class="home-metric tone-orange">
+            <span class="home-metric-icon"><ShieldAlert :size="16" /></span>
+            <strong>Excluded</strong>
+            <span>Exam papers</span>
+          </div>
+        </div>
+
+        <section class="home-panel exams-roster-panel reports-panels" aria-live="polite">
+          <article class="exam-row settings-block reports-block">
+            <div class="block-head exams-roster-head settings-block-head">
+              <div class="exams-roster-title">
+                <h2>
+                  Local backups
+                  <template v-if="backups.length">({{ backups.length }})</template>
+                </h2>
+                <p class="exams-roster-meta mono">
+                  {{ String(backupStatus?.backup_dir || "./data/backups") }}
+                </p>
+              </div>
+            </div>
+            <div v-if="backupRows.length" class="exam-candidate-list">
+              <table
+                class="exam-candidate-table exam-candidate-table-actions exam-candidate-table-backups"
+              >
+                <thead>
+                  <tr>
+                    <th>Created</th>
+                    <th>Size</th>
+                    <th>Tables</th>
+                    <th>Notes</th>
+                    <th class="exam-actions-col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in backupRows" :key="row.id">
+                    <td>
+                      <div class="exam-candidate-id">
+                        <span class="exam-candidate-number">{{
+                          row.whenPrimary
+                        }}</span>
+                        <span
+                          v-if="row.whenSecondary"
+                          class="exam-candidate-name mono"
+                        >{{ row.whenSecondary }}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span class="backup-size">{{
+                        formatBackupBytes(row.bytes)
+                      }}</span>
+                    </td>
+                    <td>
+                      <span class="pill pill-muted">{{
+                        row.tables ?? "—"
+                      }}</span>
+                    </td>
+                    <td>
+                      <p class="backup-notes" :title="String(row.notes || '')">
+                        {{ row.notes || "Operational backup" }}
+                      </p>
+                    </td>
+                    <td class="exam-actions-cell">
+                      <div class="exam-row-actions backup-row-actions">
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          :disabled="
+                            backupBusy ||
+                            !runtimeOk ||
+                            candidatesWritingCount > 0
+                          "
+                          @click="askRestoreBackup(row.id)"
+                        >
+                          Restore
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-ghost-danger"
+                          :disabled="backupBusy"
+                          @click="askDeleteBackup(row.id)"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="roster-empty-copy">
+              <strong>No backups yet</strong>
+              <p>
+                Create one before a sitting. Papers stay out of the archive —
+                download exams again after any restore.
+              </p>
+            </div>
+          </article>
+        </section>
+      </section>
+
       <!-- SOON -->
       <section v-else class="empty">
         <div class="icon-wrap">
@@ -4220,6 +4555,34 @@ onUnmounted(() => {
       :busy="restartBusy"
       @confirm="confirmRestartRuntime"
       @cancel="showRestartConfirm = false"
+    />
+
+    <ConfirmDialog
+      v-if="showBackupRestoreConfirm"
+      title="Restore this backup?"
+      message="This overwrites local operational data (sessions, attendance, incidents, sync metadata). Examination question packages are not restored — download exams from Cloud afterwards. Blocked while candidates are writing."
+      confirm-label="Restore backup"
+      danger
+      :busy="backupBusy"
+      @confirm="confirmRestoreBackup"
+      @cancel="
+        showBackupRestoreConfirm = false;
+        backupTargetId = '';
+      "
+    />
+
+    <ConfirmDialog
+      v-if="showBackupDeleteConfirm"
+      title="Delete this backup?"
+      message="The backup folder will be removed from this computer. This cannot be undone."
+      confirm-label="Delete backup"
+      danger
+      :busy="backupBusy"
+      @confirm="confirmDeleteBackup"
+      @cancel="
+        showBackupDeleteConfirm = false;
+        backupTargetId = '';
+      "
     />
 
     <DownloadProgressModal

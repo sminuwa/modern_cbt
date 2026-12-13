@@ -1,8 +1,20 @@
 # Central Core UI — Current Platform Map
 
-Canonical description of **`cbt-central-core-vue3`** as shipped. Prefer this over older phase notes when nav labels or product language disagree.
+Canonical description of **`master/frontend`** as shipped. Prefer this over older phase notes when nav labels or product language disagree.
 
-Last aligned: **2026-12-09**
+Last aligned: **2026-12-13**
+
+---
+
+## Public routes (unauthenticated)
+
+| Path | Purpose |
+|---|---|
+| `/` | Marketing landing — CBT Central Core |
+| `/register` | Institution application (creates **pending** college) |
+| `/login` | Staff / platform admin sign-in |
+
+Public apply does **not** provision exam-venue secrets. Platform admins activate pending colleges under **Colleges**.
 
 ---
 

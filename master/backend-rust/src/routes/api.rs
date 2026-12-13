@@ -4,8 +4,8 @@ use serde_json::json;
 
 use crate::http::handlers::{
     academic, audit_logs, auth, candidates, centre_sync, centres, college_users, colleges,
-    desktop_updates, eligibility, examinations, health, monitoring, question_banks, questions,
-    registrations, reports, results, roles,
+    desktop_updates, eligibility, examinations, health, monitoring, public_applications,
+    question_banks, questions, registrations, reports, results, roles,
 };
 use crate::models::User;
 
@@ -26,6 +26,12 @@ pub fn routes(route: &mut Router) {
     );
 
     route.post("/auth/login", auth::login);
+
+    // Public — institution self-registration (active college; venue secrets later).
+    route.post(
+        "/public/institution-applications",
+        public_applications::store_institution_application,
+    );
 
     // Phase 12 — Centre Runtime M2M sync (Basic auth via CentreServer credentials)
     route.get("/centre-sync/me", centre_sync::me);

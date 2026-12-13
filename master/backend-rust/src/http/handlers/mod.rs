@@ -12,6 +12,7 @@ pub mod examinations;
 pub mod health;
 pub mod monitoring;
 pub mod question_banks;
+pub mod public_applications;
 pub mod questions;
 pub mod registrations;
 pub mod reports;

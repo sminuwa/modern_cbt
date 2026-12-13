@@ -12,7 +12,7 @@ A Laravel PHP application was used as a **pathfinder** (M0–M5 strangler) to pr
 ## Decision
 
 1. **Master backend:** **Laravel Rust** at `master/backend-rust`.
-2. **Admin UI:** Vue 3 + Tailwind via **CBT Central Core** (`cbt-central-core-vue3`); Inertia remains an option as Laravel Rust apps mature.
+2. **Admin UI:** Vue 3 + Tailwind via **CBT Central Core** (`master/frontend`); Inertia remains an option as Laravel Rust apps mature.
 3. **PHP pathfinder:** removed — do not resurrect as Master.
 4. Centre Runtime stays independent Rust/Axum for on-site exam execution (not replaced by Master).
 

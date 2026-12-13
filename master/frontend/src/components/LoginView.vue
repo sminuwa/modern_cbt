@@ -8,11 +8,15 @@ import { useTheme } from '../composables/useTheme'
 
 useTheme()
 
-const emit = defineEmits(['authenticated'])
+const emit = defineEmits(['authenticated', 'navigate'])
 const email = ref('admin@cbt.local')
 const password = ref('password')
 const loading = ref(false)
 const error = ref('')
+
+function go(path) {
+  emit('navigate', path)
+}
 
 async function submit() {
   loading.value = true
@@ -91,6 +95,17 @@ async function submit() {
         <button type="submit" class="btn btn-primary w-full min-h-[42px]" :disabled="loading">
           {{ loading ? 'Signing in…' : 'Sign in' }}
         </button>
+
+        <p class="mt-4 text-center text-[12.5px] text-muted">
+          New institution?
+          <button type="button" class="public-link inline px-1" @click="go('/register')">
+            Register here
+          </button>
+          ·
+          <button type="button" class="public-link inline px-1" @click="go('/')">
+            Home
+          </button>
+        </p>
 
         <div class="mt-5 space-y-1.5 text-center text-[11.5px] leading-relaxed text-faint">
           <p>Demo passwords are all <span class="font-mono text-muted">password</span></p>

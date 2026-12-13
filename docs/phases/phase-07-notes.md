@@ -1,6 +1,6 @@
 # Phase 07 Implementation Notes
 
-**Aligned:** 2026-12-09 · Master = `master/backend-rust` · UI = `cbt-central-core-vue3`
+**Aligned:** 2026-12-09 · Master = `master/backend-rust` · UI = `master/frontend`
 
 ## Delivered
 
@@ -50,7 +50,7 @@ Publish / unpublish / packages → [phase-08-notes.md](./phase-08-notes.md).
 cd master/backend-rust
 # laravel serve --host=127.0.0.1 --port=8001
 
-cd cbt-central-core-vue3
+cd master/frontend
 npm run dev -- --host 0.0.0.0 --port 5174
 ```
 

@@ -1,6 +1,6 @@
 # Central Core UI Standards
 
-Applies to `cbt-central-core-vue3` (Master / Central System UI).
+Applies to `master/frontend` (Master / Central System UI).
 
 Visual language is inherited from **AeroGile Core** (`Web/Laravel/aerogilecore`): azure/navy tokens, Inter + Montserrat, transparent shell, sticky topbar, sticky sidebar, panel cards, and list toolbars.
 

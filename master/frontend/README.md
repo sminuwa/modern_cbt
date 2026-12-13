@@ -1,9 +1,25 @@
-# Master frontend scaffold (superseded)
+# Master / Central System UI
 
-This Vite Vue 3 + TypeScript scaffold was created during Phase 02.
+Canonical **Master Platform** admin UI for Modern CBT ([ADR-011](../../docs/architecture/adr/ADR-011-central-core-vue3-master-ui.md)).
 
-**Canonical Master / Central System UI:** [`../../cbt-central-core-vue3`](../../cbt-central-core-vue3)
+Previously developed as `cbt-central-core-vue3`; this directory is now the maintained path.
 
-See [ADR-011](../../docs/architecture/adr/ADR-011-central-core-vue3-master-ui.md).
+## Stack
+- Vue 3 + Vite
+- Tailwind CSS 3
+- lucide-vue-next icons
 
-Do not build product admin screens here unless we later migrate/replace this folder with Central Core.
+## Run locally
+```bash
+cp .env.example .env   # optional; Vite proxies /api → :8001
+npm install
+npm run dev
+```
+
+## Production build
+```bash
+npm run build
+npm run preview
+```
+
+See [`docs/central-core-ui.md`](../../docs/central-core-ui.md) for nav and product language.

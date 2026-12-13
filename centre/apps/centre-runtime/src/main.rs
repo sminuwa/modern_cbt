@@ -10,6 +10,7 @@
 //! Closing Centre Manager must never stop this process.
 
 mod discovery;
+mod backup;
 mod ops;
 mod routes;
 mod server;

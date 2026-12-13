@@ -39,7 +39,7 @@ Define the distributed Computer-Based Testing (CBT) platform as four independent
 ### 1. Master Platform
 
 - **Role:** Institutional source of truth for administration and examination configuration.
-- **Stack:** Laravel (API/backend) + Vue 3 admin UI (`cbt-central-core-vue3`) + PostgreSQL + Redis (queues where appropriate).
+- **Stack:** Laravel (API/backend) + Vue 3 admin UI (`master/frontend`) + PostgreSQL + Redis (queues where appropriate).
 - **UI:** CBT Central Core dashboard is the canonical Central System UI ([ADR-011](./adr/ADR-011-central-core-vue3-master-ui.md)).
 - **Owns:** Colleges/tenants, users/roles, academic structure, candidates (roster), question banks, examination definitions, approval/publishing, centre registry, aggregated results, audit of cloud actions.
 - **Does not own:** Live exam session execution, local attendance capture, per-workstation hardware state.

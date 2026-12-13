@@ -1,6 +1,6 @@
 # Phase 08 Implementation Notes
 
-**Aligned:** 2026-12-09 · Master = `master/backend-rust` · UI = `cbt-central-core-vue3`
+**Aligned:** 2026-12-09 · Master = `master/backend-rust` · UI = `master/frontend`
 
 ## Phase 07 carry-in
 
@@ -53,7 +53,7 @@ Later lifecycle labels (scheduled / in progress / completed / archived) remain p
 cd master/backend-rust
 laravel serve --host=127.0.0.1 --port=8001
 
-cd cbt-central-core-vue3
+cd master/frontend
 npm run dev -- --port 5174
 ```
 

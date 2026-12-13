@@ -63,7 +63,7 @@ sc start CBTCentreRuntime
 
 - Full domain crates (`centre-exam`, `centre-sync`, …) as features land
 - LAN candidate APIs / WebSocket / TLS (Phases 11–16)
-- Workstation registration UI, sync dashboard, backup controls beyond placeholders
+- Workstation registration UI, sync dashboard (backup controls shipped as ops-only V1 — see [centre-backup-notes.md](./centre-backup-notes.md))
 - Installer packaging (`centre/installers/`) MSI/NSIS
 
 ## Tests

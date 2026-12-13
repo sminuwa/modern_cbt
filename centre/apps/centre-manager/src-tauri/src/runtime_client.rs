@@ -556,3 +556,79 @@ pub async fn incidents_resolve(
     )
     .await
 }
+
+async fn admin_client_long() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+async fn admin_send_long(
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, String> {
+    let url = format!("{}{path}", base_url());
+    let mut req = admin_client_long()
+        .await?
+        .request(method, url)
+        .bearer_auth(admin_token());
+    if let Some(body) = body {
+        req = req.json(body);
+    }
+    let res = req
+        .send()
+        .await
+        .map_err(|e| format!("Runtime unreachable: {e}"))?;
+    let status = res.status();
+    let raw = res.text().await.map_err(|e| e.to_string())?;
+    let body: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({ "raw": raw }));
+    if status.as_u16() == 401 {
+        return Err("AdminBearer rejected — check CENTRE_ADMIN_TOKEN / ADMIN_TOKEN".into());
+    }
+    if status.as_u16() == 404 {
+        return Err(format!(
+            "Runtime does not support {path} yet — restart centre-runtime with the latest build"
+        ));
+    }
+    if !status.is_success() {
+        let message = body
+            .pointer("/error/message")
+            .and_then(|v| v.as_str())
+            .or_else(|| body.get("raw").and_then(|v| v.as_str()))
+            .unwrap_or("request failed");
+        return Err(format!("{message} (HTTP {status})"));
+    }
+    Ok(body)
+}
+
+pub async fn backup_status() -> Result<Value, String> {
+    admin_get("/v1/admin/backup/status").await
+}
+
+pub async fn backup_list() -> Result<Value, String> {
+    admin_get("/v1/admin/backup").await
+}
+
+pub async fn backup_create(notes: Option<String>) -> Result<Value, String> {
+    admin_send_long(
+        reqwest::Method::POST,
+        "/v1/admin/backup",
+        Some(&json!({ "notes": notes })),
+    )
+    .await
+}
+
+pub async fn backup_delete(id: String) -> Result<Value, String> {
+    admin_delete(&format!("/v1/admin/backup/{id}")).await
+}
+
+pub async fn backup_restore(id: String) -> Result<Value, String> {
+    admin_send_long(
+        reqwest::Method::POST,
+        &format!("/v1/admin/backup/{id}/restore"),
+        Some(&json!({ "confirm": true })),
+    )
+    .await
+}

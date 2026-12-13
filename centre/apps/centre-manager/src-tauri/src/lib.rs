@@ -296,6 +296,31 @@ async fn incidents_resolve(
     runtime_client::incidents_resolve(incident_id, resolution_notes, resolved_by).await
 }
 
+#[tauri::command]
+async fn backup_status() -> Result<Value, String> {
+    runtime_client::backup_status().await
+}
+
+#[tauri::command]
+async fn backup_list() -> Result<Value, String> {
+    runtime_client::backup_list().await
+}
+
+#[tauri::command]
+async fn backup_create(notes: Option<String>) -> Result<Value, String> {
+    runtime_client::backup_create(notes).await
+}
+
+#[tauri::command]
+async fn backup_delete(id: String) -> Result<Value, String> {
+    runtime_client::backup_delete(id).await
+}
+
+#[tauri::command]
+async fn backup_restore(id: String) -> Result<Value, String> {
+    runtime_client::backup_restore(id).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     dotenvy::dotenv().ok();
@@ -356,6 +381,11 @@ pub fn run() {
             incidents_list,
             incidents_create,
             incidents_resolve,
+            backup_status,
+            backup_list,
+            backup_create,
+            backup_delete,
+            backup_restore,
         ])
         .run(tauri::generate_context!())
         .expect("error while running centre manager");

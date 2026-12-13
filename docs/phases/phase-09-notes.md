@@ -1,6 +1,6 @@
 # Phase 09 Implementation Notes
 
-**Aligned:** 2026-12-09 · Master = `master/backend-rust` · UI = `cbt-central-core-vue3`
+**Aligned:** 2026-12-09 · Master = `master/backend-rust` · UI = `master/frontend`
 
 ## Delivered
 

@@ -5,7 +5,7 @@ Cutover & decommission of the PHP Master pathfinder.
 ## Delivered
 
 - Central Core Vite `/api` proxy → `http://127.0.0.1:8001` (Rust Master)
-- `cbt-central-core-vue3/.env.example` documents `VITE_API_BASE`
+- `master/frontend/.env.example` documents `VITE_API_BASE`
 - PHP Master pathfinder removed from the repo (was briefly under `archive/laravel-php-master/`)
 - README, ADR-002, ADR-011, overview, agent rules, dev-setup → Rust as canonical Master
 - Makefile / `dev-check.sh` / CI Master job → `master/backend-rust`
@@ -24,7 +24,7 @@ cp .env.example .env   # first time
 laravel migrate:fresh --seed
 laravel serve --port=8001
 
-cd cbt-central-core-vue3
+cd master/frontend
 npm install && npm run dev
 ```
 

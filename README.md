@@ -5,7 +5,7 @@ Distributed Computer-Based Testing platform with four components:
 | Component | Stack | Path |
 |---|---|---|
 | Master backend | **Laravel Rust** | `master/backend-rust` |
-| Master / Central UI | Vue 3 + Tailwind (CBT Central Core) | `cbt-central-core-vue3` |
+| Master / Central UI | Vue 3 + Tailwind (CBT Central Core) | `master/frontend` |
 | Centre Runtime | Rust + Axum + PostgreSQL | `centre/apps/centre-runtime` |
 | Centre Manager | Tauri 2 + Rust + Vue 3 | `centre/apps/centre-manager` |
 | Candidate Client | Tauri 2 + Rust + Vue 3 | `client` |
@@ -45,7 +45,7 @@ laravel serve --port=8001
 ### Master / Central UI (Vue)
 
 ```bash
-cd cbt-central-core-vue3
+cd master/frontend
 cp .env.example .env   # optional; proxy defaults to :8001
 npm install
 npm run dev
@@ -91,10 +91,10 @@ cd client && npm run build
 ## Repository layout
 
 ```text
-cbt-central-core-vue3/   # Master / Central System UI (canonical)
 master/
   backend-rust/          # Laravel Rust Master Platform API
-  frontend/              # superseded scaffold (see ADR-011)
+  frontend/              # Master / Central System UI (canonical)
+cbt-central-core-vue3/   # redirect stub → master/frontend
 centre/
   apps/
     centre-manager/   # Tauri 2 + Vue 3 admin shell

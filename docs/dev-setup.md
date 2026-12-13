@@ -25,8 +25,7 @@ Or manually:
 ```bash
 export PATH="$HOME/.laravel/bin:$PATH"
 cd master/backend-rust && cp -n .env.example .env
-cd ../../cbt-central-core-vue3 && npm install
-cd ../master/frontend && npm install
+cd ../frontend && npm install
 cd ../../centre/apps/centre-manager && npm install
 cd ../../../client && npm install
 cp centre/apps/centre-runtime/.env.example centre/apps/centre-runtime/.env
@@ -75,10 +74,10 @@ Demo logins (after seed): `admin@cbt.local` / `password`
 
 ### Master / Central UI (Vue)
 
-Canonical admin UI: `cbt-central-core-vue3` ([ADR-011](./architecture/adr/ADR-011-central-core-vue3-master-ui.md)).
+Canonical admin UI: `master/frontend` ([ADR-011](./architecture/adr/ADR-011-central-core-vue3-master-ui.md)).
 
 ```bash
-cd cbt-central-core-vue3
+cd master/frontend
 npm run dev            # proxies /api → http://127.0.0.1:8001
 ```
 
@@ -128,7 +127,7 @@ Shortcut: `make ci-local`
 | App | File |
 |---|---|
 | Master | `master/backend-rust/.env` |
-| Central Core | `cbt-central-core-vue3/.env` (optional; see `.env.example`) |
+| Central Core | `master/frontend/.env` (optional; see `.env.example`) |
 | Centre Runtime | `centre/apps/centre-runtime/.env` |
 
 Never commit secrets. `.env` is gitignored.
@@ -137,7 +136,7 @@ Never commit secrets. `.env` is gitignored.
 
 | Criterion | How verified |
 |---|---|
-| Four components initialized | `master/backend-rust`, `cbt-central-core-vue3`, `centre/apps/*`, `client/` |
+| Four components initialized | `master/backend-rust`, `master/frontend`, `centre/apps/*`, `client/` |
 | Build independently | commands above |
 | DB + migrations | `laravel migrate` + Runtime SQLx on boot |
 | Format/lint/test documented | this file + `Makefile` |

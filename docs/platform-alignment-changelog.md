@@ -5,6 +5,9 @@ Product backlog items that are *not yet built* belong in [future-features.md](./
 
 | Date | Change |
 |---|---|
+| 2026-12-13 | **Public institution landing V1:** Master `/` + `/register`; `POST /api/v1/public/institution-applications` creates pending colleges; Colleges **Activate application**. Notes: [public-institution-landing-notes.md](./phases/public-institution-landing-notes.md). |
+| 2026-12-13 | **Centre Backup V1:** Runtime ops-only backup/restore (excludes exam packages); Manager Backup tab. Notes: [centre-backup-notes.md](./phases/centre-backup-notes.md). |
+| 2026-12-13 | **Master UI path:** migrated CBT Central Core from `cbt-central-core-vue3/` into canonical `master/frontend/`; old path is a redirect README. ADR-011 updated. |
 | 2026-12-13 | **Desktop updates V1.1:** Tauri silent install (`silent_update_install` + process relaunch); Master/Runtime `/tauri` updater JSON; signing keys under `signing/`. Notes: [desktop-updates-notes.md](./phases/desktop-updates-notes.md). |
 | 2026-12-13 | **Desktop updates V1:** Master `/desktop-updates/{app}` + Runtime proxy; Centre Manager & Candidate Client launch gate (soft/required, skip budget). Notes: [desktop-updates-notes.md](./phases/desktop-updates-notes.md). |
 | 2026-12-12 | **Live Monitoring V1:** Master `/monitoring/overview|centres|activity` + Central Core Live Monitoring (poll). Hall incidents stay on Centre Manager. Notes: [phase-17-notes.md](./phases/phase-17-notes.md). |

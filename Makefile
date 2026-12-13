@@ -12,13 +12,12 @@ help:
 	@echo "  make docker-up       Start optional Docker Postgres/Redis"
 
 setup:
-	cd cbt-central-core-vue3 && npm install
 	cd master/frontend && npm install
 	cd centre/apps/centre-manager && npm install
 	cd client && npm install
 	cp -n centre/apps/centre-runtime/.env.example centre/apps/centre-runtime/.env || true
 	cp -n master/backend-rust/.env.example master/backend-rust/.env || true
-	cp -n cbt-central-core-vue3/.env.example cbt-central-core-vue3/.env || true
+	cp -n master/frontend/.env.example master/frontend/.env || true
 
 master-migrate:
 	cd master/backend-rust && laravel migrate

@@ -1,4 +1,5 @@
 mod admin;
+mod backup;
 mod candidate;
 mod health;
 mod network;
@@ -110,7 +111,11 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/v1/admin/incidents/{id}/resolve",
             post(ops::incidents_resolve),
-        );
+        )
+        .route("/v1/admin/backup/status", get(backup::status))
+        .route("/v1/admin/backup", get(backup::list).post(backup::create))
+        .route("/v1/admin/backup/{id}", axum::routing::delete(backup::delete))
+        .route("/v1/admin/backup/{id}/restore", post(backup::restore));
 
     public
         .merge(admin)

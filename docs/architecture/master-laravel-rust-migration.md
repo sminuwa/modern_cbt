@@ -31,7 +31,7 @@
 | Services | Academic/exam/question/registration/centre/workflow/signer |
 | Feature tests | Tenant, roles, academic, questions, exams, workflow, centres |
 | Auth | Sanctum + `X-College-Id` tenant middleware |
-| UI consumer | `cbt-central-core-vue3` |
+| UI consumer | `master/frontend` |
 
 Domains already proven in PHP (port order follows this):
 
@@ -49,7 +49,7 @@ Domains already proven in PHP (port order follows this):
 master/
   backend/              # Laravel PHP — freeze → archive after cutover
   backend-rust/         # NEW Laravel Rust app (or rename to backend/ at end)
-cbt-central-core-vue3/  # unchanged consumer; point API URL when ready
+  frontend/             # Master / Central UI (canonical)
 shared/api-contracts/   # source of truth for parity tests
 ```
 

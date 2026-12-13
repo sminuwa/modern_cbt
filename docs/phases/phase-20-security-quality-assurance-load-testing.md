@@ -112,7 +112,7 @@ Verify that no acknowledged answer submission is lost.
 
 Test:
 
-- Centre database backups.
+- Centre database backups. *(V1 ops-only shipped — see [centre-backup-notes.md](./centre-backup-notes.md); full PITR / offsite still deferred.)*
 - Restoration.
 - Service recovery.
 - Submission reconciliation.

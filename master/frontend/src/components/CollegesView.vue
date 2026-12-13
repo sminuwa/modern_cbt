@@ -117,6 +117,13 @@ function collegeActions(college) {
       onSelect: () => openEdit(college),
     },
     {
+      key: 'activate-application',
+      label: 'Activate application',
+      icon: CheckCircle2,
+      show: canManage.value && college.status === 'pending',
+      onSelect: () => activatePendingCollege(college),
+    },
+    {
       key: 'deactivate',
       label: 'Deactivate college',
       icon: Power,
@@ -354,6 +361,39 @@ async function confirmDeactivate() {
     closeModal({ force: true })
     if (screen.value === 'detail') backToList()
     else await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    saving.value = false
+  }
+}
+
+async function activatePendingCollege(college) {
+  if (!college?.id) return
+  saving.value = true
+  error.value = ''
+  try {
+    await api.updateCollege(college.id, { status: 'active' })
+    try {
+      const payload = await api.provisionCollegeExamVenue(college.id)
+      const data = payload.data || {}
+      if (data.server?.client_secret) {
+        provisioned.value = {
+          college: data.college || college,
+          centre: data.centre,
+          server: data.server,
+          note: data.provisioning_note,
+        }
+        modal.value = 'credentials'
+      }
+    } catch (provisionErr) {
+      // College is active; venue may already exist from a prior attempt.
+      error.value = `Activated, but venue provisioning needs attention: ${provisionErr.message}`
+    }
+    await load()
+    if (screen.value === 'detail' && detail.value?.id === college.id) {
+      await refreshDetail()
+    }
   } catch (e) {
     error.value = e.message
   } finally {

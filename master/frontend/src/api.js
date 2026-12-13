@@ -69,6 +69,11 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  applyInstitution: (body) =>
+    request('/public/institution-applications', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   provisionCollegeExamVenue: (collegeId) =>
     request(`/colleges/${collegeId}/provision-exam-venue`, { method: 'POST' }),
   collegeUsers: (collegeId, params = {}) => {

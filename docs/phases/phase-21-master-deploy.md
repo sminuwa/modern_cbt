@@ -34,7 +34,7 @@ laravel serve --host=127.0.0.1 --port=8001
 
 ## Frontend
 ```bash
-cd cbt-central-core-vue3
+cd master/frontend
 npm ci && npm run build
 # point Nginx root at dist/
 # set VITE_API_BASE at build time to https://master.example/api/v1
