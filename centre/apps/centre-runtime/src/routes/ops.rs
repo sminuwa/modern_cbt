@@ -1,7 +1,9 @@
+use std::net::SocketAddr;
+
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Path, Query, State,
+        ConnectInfo, Path, Query, State,
     },
     http::StatusCode,
     response::IntoResponse,
@@ -14,11 +16,13 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::ops::{
-    apply_candidate_session_action, assign_workstation, attendance_today_count, check_in,
+    apply_candidate_session_action, assign_workstation, attendance_today_count,
+    candidates_writing_count, check_in, completed_today_count, create_incident,
     diagnose_hardware, ensure_live_candidate_session, heartbeat_workstation, join_token_ok,
     list_active_exams, list_attendance, list_exam_candidates, list_exams, list_hardware,
-    list_workstations, register_hardware, register_workstation, set_exam_readiness,
-    sync_exams_from_packages, CandidateSessionAction,
+    list_incidents, list_workstations, open_incidents_count, register_hardware,
+    register_workstation, resolve_incident, set_exam_readiness, sync_exams_from_packages,
+    CandidateSessionAction,
 };
 use crate::state::AppState;
 
@@ -339,12 +343,146 @@ pub async fn ops_overview(
     let today = attendance_today_count(&state.pool)
         .await
         .map_err(OpsError::from)?;
+    let open_incidents = open_incidents_count(&state.pool)
+        .await
+        .map_err(OpsError::from)?;
+    let candidates_writing = candidates_writing_count(&state.pool)
+        .await
+        .map_err(OpsError::from)?;
+    let completed_today = completed_today_count(&state.pool)
+        .await
+        .map_err(OpsError::from)?;
     Ok(Json(json!({
         "online_workstations": online,
         "workstations_total": workstations.len(),
         "exams": exams.len(),
         "attendance_today": today,
+        "open_incidents": open_incidents,
+        "candidates_writing": candidates_writing,
+        "completed_today": completed_today,
     })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IncidentsQuery {
+    pub exam_id: Option<String>,
+    pub package_id: Option<String>,
+    pub status: Option<String>,
+}
+
+pub async fn incidents_list(
+    _auth: AdminAuth,
+    State(state): State<AppState>,
+    Query(q): Query<IncidentsQuery>,
+) -> Result<Json<Value>, OpsError> {
+    let package_id = q
+        .exam_id
+        .as_deref()
+        .or(q.package_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let status = q
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let data = list_incidents(&state.pool, package_id, status)
+        .await
+        .map_err(OpsError::from)?;
+    Ok(Json(json!({ "data": data, "count": data.len() })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateIncidentBody {
+    pub exam_id: Option<String>,
+    pub package_id: Option<String>,
+    pub category: String,
+    pub description: Option<String>,
+    pub candidate_number: Option<String>,
+    pub workstation_id: Option<Uuid>,
+    pub evidence_uri: Option<String>,
+    pub recorded_by: Option<String>,
+}
+
+pub async fn incidents_create(
+    _auth: AdminAuth,
+    State(state): State<AppState>,
+    Json(body): Json<CreateIncidentBody>,
+) -> Result<Json<Value>, OpsError> {
+    let package_id = body
+        .exam_id
+        .as_deref()
+        .or(body.package_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            OpsError::msg(
+                StatusCode::BAD_REQUEST,
+                "missing_fields",
+                "Exam (package_id) is required.",
+            )
+        })?;
+    let category = body.category.trim();
+    if category.is_empty() {
+        return Err(OpsError::msg(
+            StatusCode::BAD_REQUEST,
+            "missing_fields",
+            "Incident category is required.",
+        ));
+    }
+    let rec = create_incident(
+        &state.pool,
+        package_id,
+        category,
+        body.description.as_deref(),
+        body.candidate_number.as_deref(),
+        body.workstation_id,
+        body.evidence_uri.as_deref(),
+        body.recorded_by.as_deref(),
+    )
+    .await
+    .map_err(OpsError::from)?;
+    state.ops_hub.publish(json!({
+        "type": "incident.created",
+        "incident": rec,
+    }));
+    Ok(Json(json!({ "data": rec })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResolveIncidentBody {
+    pub resolution_notes: Option<String>,
+    pub resolved_by: Option<String>,
+}
+
+pub async fn incidents_resolve(
+    _auth: AdminAuth,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ResolveIncidentBody>,
+) -> Result<Json<Value>, OpsError> {
+    match resolve_incident(
+        &state.pool,
+        id,
+        body.resolution_notes.as_deref(),
+        body.resolved_by.as_deref(),
+    )
+    .await
+    {
+        Ok(rec) => {
+            state.ops_hub.publish(json!({
+                "type": "incident.resolved",
+                "incident": rec,
+            }));
+            Ok(Json(json!({ "data": rec })))
+        }
+        Err(e) if e.to_string().contains("incident_not_found") => Err(OpsError::msg(
+            StatusCode::NOT_FOUND,
+            "incident_not_found",
+            "Incident not found.",
+        )),
+        Err(e) => Err(OpsError::from(e)),
+    }
 }
 
 // —— Public LAN ——
@@ -359,8 +497,16 @@ pub struct JoinBody {
     pub health: Option<Value>,
 }
 
+fn peer_ip(addr: SocketAddr, reported: Option<String>) -> Option<String> {
+    reported
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| Some(addr.ip().to_string()))
+}
+
 pub async fn workstation_register(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(body): Json<JoinBody>,
 ) -> Result<Json<Value>, OpsError> {
     if !join_token_ok(&body.join_token, &state.workstation_join_secret) {
@@ -374,7 +520,7 @@ pub async fn workstation_register(
         &state.pool,
         &body.device_id,
         body.display_name,
-        body.ip,
+        peer_ip(addr, body.ip),
         body.client_version,
     )
     .await
@@ -388,6 +534,7 @@ pub async fn workstation_register(
 
 pub async fn workstation_heartbeat(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(body): Json<JoinBody>,
 ) -> Result<Json<Value>, OpsError> {
     if !join_token_ok(&body.join_token, &state.workstation_join_secret) {
@@ -400,7 +547,7 @@ pub async fn workstation_heartbeat(
     let ws = heartbeat_workstation(
         &state.pool,
         &body.device_id,
-        body.ip,
+        peer_ip(addr, body.ip),
         body.client_version,
         body.health,
     )

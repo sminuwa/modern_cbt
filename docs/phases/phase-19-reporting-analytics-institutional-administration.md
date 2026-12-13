@@ -2,7 +2,7 @@
 
 **Stage E – EXAMINATION OPERATIONS**
 
-> Status: `pending`
+> Status: `done` (V1 — see [phase-19-notes.md](./phase-19-notes.md))
 
 ---
 

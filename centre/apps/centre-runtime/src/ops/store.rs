@@ -26,6 +26,11 @@ pub struct Workstation {
     pub status: String,
     pub last_seen_at: Option<String>,
     pub assigned_exam_id: Option<String>,
+    /// Signed-in candidate (set automatically on login / start).
+    pub current_candidate_number: Option<String>,
+    pub current_candidate_name: Option<String>,
+    /// Examination the signed-in candidate is on (set on start, or sole eligible exam at login).
+    pub current_package_id: Option<String>,
     pub health: Value,
 }
 
@@ -118,6 +123,37 @@ pub struct HardwareDevice {
     pub driver_version: Option<String>,
     pub status: String,
     pub last_checked_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IncidentRecord {
+    pub id: Uuid,
+    pub package_id: String,
+    pub candidate_number: Option<String>,
+    pub workstation_id: Option<Uuid>,
+    pub category: String,
+    pub description: Option<String>,
+    pub evidence_uri: Option<String>,
+    pub recorded_by: Option<String>,
+    pub status: String,
+    pub resolution_notes: Option<String>,
+    pub resolved_by: Option<String>,
+    pub resolved_at: Option<String>,
+    pub created_at: String,
+}
+
+pub const INCIDENT_CATEGORIES: &[&str] = &[
+    "workstation_disconnected",
+    "client_closed",
+    "camera_unavailable",
+    "exam_interrupted",
+    "assistance_requested",
+    "unauthorized_activity",
+    "other",
+];
+
+pub fn incident_category_ok(category: &str) -> bool {
+    INCIDENT_CATEGORIES.contains(&category)
 }
 
 /// Upsert local exams from verified sync packages (after pull or on demand).
@@ -341,7 +377,11 @@ pub async fn heartbeat_workstation(
             ip = COALESCE($2, ip),
             client_version = COALESCE($3, client_version),
             health = $4,
-            status = 'online',
+            status = CASE
+                WHEN current_candidate_number IS NOT NULL
+                     AND btrim(current_candidate_number) <> '' THEN 'busy'
+                ELSE 'online'
+            END,
             last_seen_at = NOW(),
             updated_at = NOW()
         WHERE device_id = $1
@@ -362,11 +402,97 @@ pub async fn heartbeat_workstation(
         .ok_or_else(|| anyhow::anyhow!("workstation missing after heartbeat"))
 }
 
+pub async fn set_workstation_occupancy(
+    pool: &PgPool,
+    device_id: &str,
+    candidate_number: &str,
+    candidate_name: &str,
+    package_id: Option<&str>,
+) -> Result<()> {
+    let number = candidate_number.trim();
+    if number.is_empty() {
+        return Ok(());
+    }
+    let name = candidate_name.trim();
+    let n = sqlx::query(
+        r#"
+        UPDATE workstations SET
+            current_candidate_number = $2,
+            current_candidate_name = $3,
+            current_package_id = $4,
+            status = 'busy',
+            last_seen_at = NOW(),
+            updated_at = NOW()
+        WHERE device_id = $1
+        "#,
+    )
+    .bind(device_id)
+    .bind(number)
+    .bind(if name.is_empty() { number } else { name })
+    .bind(package_id)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        // Soft-register then retry once.
+        let _ = register_workstation(pool, device_id, None, None, None).await?;
+        sqlx::query(
+            r#"
+            UPDATE workstations SET
+                current_candidate_number = $2,
+                current_candidate_name = $3,
+                current_package_id = $4,
+                status = 'busy',
+                last_seen_at = NOW(),
+                updated_at = NOW()
+            WHERE device_id = $1
+            "#,
+        )
+        .bind(device_id)
+        .bind(number)
+        .bind(if name.is_empty() { number } else { name })
+        .bind(package_id)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn clear_workstation_occupancy(pool: &PgPool, device_id: &str) -> Result<()> {
+    sqlx::query(
+        r#"
+        UPDATE workstations SET
+            current_candidate_number = NULL,
+            current_candidate_name = NULL,
+            current_package_id = NULL,
+            status = CASE
+                WHEN last_seen_at IS NOT NULL
+                     AND last_seen_at >= NOW() - INTERVAL '90 seconds' THEN 'online'
+                ELSE 'offline'
+            END,
+            updated_at = NOW()
+        WHERE device_id = $1
+        "#,
+    )
+    .bind(device_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub async fn list_workstations(pool: &PgPool) -> Result<Vec<Workstation>> {
-    // Mark stale (>90s) as offline.
+    // Mark stale (>90s) as offline and clear stale occupancy.
     let _ = sqlx::query(
-        "UPDATE workstations SET status = 'offline', updated_at = NOW()
-         WHERE status = 'online' AND last_seen_at < NOW() - INTERVAL '90 seconds'",
+        r#"
+        UPDATE workstations SET
+            status = 'offline',
+            current_candidate_number = NULL,
+            current_candidate_name = NULL,
+            current_package_id = NULL,
+            updated_at = NOW()
+        WHERE status IN ('online', 'busy')
+          AND (last_seen_at IS NULL OR last_seen_at < NOW() - INTERVAL '90 seconds')
+        "#,
     )
     .execute(pool)
     .await;
@@ -381,11 +507,16 @@ pub async fn list_workstations(pool: &PgPool) -> Result<Vec<Workstation>> {
             String,
             Option<String>,
             Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
             Value,
         ),
     >(
         "SELECT id, device_id, display_name, ip, client_version, status,
-                last_seen_at::text, assigned_exam_id, health
+                last_seen_at::text, assigned_exam_id,
+                current_candidate_number, current_candidate_name, current_package_id,
+                health
          FROM workstations ORDER BY display_name",
     )
     .fetch_all(pool)
@@ -402,6 +533,9 @@ pub async fn list_workstations(pool: &PgPool) -> Result<Vec<Workstation>> {
                 status,
                 last_seen_at,
                 assigned_exam_id,
+                current_candidate_number,
+                current_candidate_name,
+                current_package_id,
                 health,
             )| Workstation {
                 id,
@@ -412,6 +546,9 @@ pub async fn list_workstations(pool: &PgPool) -> Result<Vec<Workstation>> {
                 status,
                 last_seen_at,
                 assigned_exam_id,
+                current_candidate_number,
+                current_candidate_name,
+                current_package_id,
                 health,
             },
         )
@@ -640,9 +777,14 @@ pub async fn attendance_camera_enabled(pool: &PgPool) -> Result<bool> {
     get_centre_setting_bool(pool, "attendance_camera_enabled", true).await
 }
 
+pub async fn exam_fullscreen_enabled(pool: &PgPool) -> Result<bool> {
+    get_centre_setting_bool(pool, "exam_fullscreen_enabled", true).await
+}
+
 pub async fn centre_config_for_candidate(pool: &PgPool) -> Result<Value> {
     Ok(json!({
         "attendance_camera_enabled": attendance_camera_enabled(pool).await?,
+        "exam_fullscreen_enabled": exam_fullscreen_enabled(pool).await?,
     }))
 }
 
@@ -1052,6 +1194,9 @@ pub async fn apply_candidate_session_action(
             .bind(now)
             .execute(pool)
             .await?;
+            // Drop local draft/submit rows so the attempt gate no longer treats this
+            // sitting as exhausted. Outbound "To send" / already-pushed results stay.
+            clear_candidate_local_attempt_evidence(pool, package_id, candidate_number).await?;
             let _ = session;
         }
         CandidateSessionAction::AdjustTime => {
@@ -1152,6 +1297,55 @@ pub async fn apply_candidate_session_action(
 
 fn is_terminal_attempt(status: &str) -> bool {
     matches!(status, "ended" | "submitted")
+}
+
+/// Clear local draft/submit evidence for one candidate on a package.
+/// Does **not** touch `sync_outbound_events` (queued Cloud results stay sendable).
+pub async fn clear_candidate_local_attempt_evidence(
+    pool: &PgPool,
+    package_id: &str,
+    candidate_number: &str,
+) -> Result<()> {
+    sqlx::query(
+        r#"
+        DELETE FROM candidate_answer_events
+        WHERE package_id = $1 AND candidate_number = $2
+        "#,
+    )
+    .bind(package_id)
+    .bind(candidate_number.trim())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Wipe local sessions + answer events for a package so candidates can sit again
+/// after an intentional redownload. Leaves outbound queue intact.
+pub async fn clear_package_local_attempt_evidence(
+    pool: &PgPool,
+    package_id: &str,
+) -> Result<()> {
+    sqlx::query("DELETE FROM candidate_answer_events WHERE package_id = $1")
+        .bind(package_id)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM candidate_sessions WHERE package_id = $1")
+        .bind(package_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Clear attempt evidence for every local examination package.
+pub async fn clear_all_local_attempt_evidence(pool: &PgPool) -> Result<u32> {
+    let ids: Vec<(String,)> =
+        sqlx::query_as("SELECT package_id FROM local_examinations ORDER BY package_id")
+            .fetch_all(pool)
+            .await?;
+    for (package_id,) in &ids {
+        clear_package_local_attempt_evidence(pool, package_id).await?;
+    }
+    Ok(ids.len() as u32)
 }
 
 /// How many completed attempts this candidate has used on the package.
@@ -1408,6 +1602,346 @@ pub async fn attendance_today_count(pool: &PgPool) -> Result<i64> {
     .fetch_one(pool)
     .await?;
     Ok(n)
+}
+
+pub async fn open_incidents_count(pool: &PgPool) -> Result<i64> {
+    let (n,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*)::bigint FROM exam_incidents WHERE status = 'open'",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(n)
+}
+
+pub async fn candidates_writing_count(pool: &PgPool) -> Result<i64> {
+    let (n,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*)::bigint FROM candidate_sessions WHERE status = 'in_progress'",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(n)
+}
+
+pub async fn completed_today_count(pool: &PgPool) -> Result<i64> {
+    let (n,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*)::bigint FROM candidate_sessions
+         WHERE status IN ('submitted', 'ended')
+           AND ended_at IS NOT NULL
+           AND ended_at::date = CURRENT_DATE",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(n)
+}
+
+fn map_incident_row(
+    id: Uuid,
+    package_id: String,
+    candidate_number: Option<String>,
+    workstation_id: Option<Uuid>,
+    category: String,
+    description: Option<String>,
+    evidence_uri: Option<String>,
+    recorded_by: Option<String>,
+    status: String,
+    resolution_notes: Option<String>,
+    resolved_by: Option<String>,
+    resolved_at: Option<String>,
+    created_at: String,
+) -> IncidentRecord {
+    IncidentRecord {
+        id,
+        package_id,
+        candidate_number,
+        workstation_id,
+        category,
+        description,
+        evidence_uri,
+        recorded_by,
+        status,
+        resolution_notes,
+        resolved_by,
+        resolved_at,
+        created_at,
+    }
+}
+
+pub async fn list_incidents(
+    pool: &PgPool,
+    package_id: Option<&str>,
+    status: Option<&str>,
+) -> Result<Vec<IncidentRecord>> {
+    let rows = if let Some(pkg) = package_id.filter(|s| !s.is_empty()) {
+        if let Some(st) = status.filter(|s| !s.is_empty()) {
+            sqlx::query_as::<
+                _,
+                (
+                    Uuid,
+                    String,
+                    Option<String>,
+                    Option<Uuid>,
+                    String,
+                    Option<String>,
+                    Option<String>,
+                    Option<String>,
+                    String,
+                    Option<String>,
+                    Option<String>,
+                    Option<String>,
+                    String,
+                ),
+            >(
+                "SELECT id, package_id, candidate_number, workstation_id, category, description,
+                        evidence_uri, recorded_by, status, resolution_notes, resolved_by,
+                        resolved_at::text, created_at::text
+                 FROM exam_incidents
+                 WHERE package_id = $1 AND status = $2
+                 ORDER BY created_at DESC",
+            )
+            .bind(pkg)
+            .bind(st)
+            .fetch_all(pool)
+            .await?
+        } else {
+            sqlx::query_as(
+                "SELECT id, package_id, candidate_number, workstation_id, category, description,
+                        evidence_uri, recorded_by, status, resolution_notes, resolved_by,
+                        resolved_at::text, created_at::text
+                 FROM exam_incidents
+                 WHERE package_id = $1
+                 ORDER BY created_at DESC",
+            )
+            .bind(pkg)
+            .fetch_all(pool)
+            .await?
+        }
+    } else if let Some(st) = status.filter(|s| !s.is_empty()) {
+        sqlx::query_as(
+            "SELECT id, package_id, candidate_number, workstation_id, category, description,
+                    evidence_uri, recorded_by, status, resolution_notes, resolved_by,
+                    resolved_at::text, created_at::text
+             FROM exam_incidents
+             WHERE status = $1
+             ORDER BY created_at DESC
+             LIMIT 200",
+        )
+        .bind(st)
+        .fetch_all(pool)
+        .await?
+    } else {
+        sqlx::query_as(
+            "SELECT id, package_id, candidate_number, workstation_id, category, description,
+                    evidence_uri, recorded_by, status, resolution_notes, resolved_by,
+                    resolved_at::text, created_at::text
+             FROM exam_incidents
+             ORDER BY created_at DESC
+             LIMIT 200",
+        )
+        .fetch_all(pool)
+        .await?
+    };
+
+    Ok(rows
+        .into_iter()
+        .map(
+            |(
+                id,
+                package_id,
+                candidate_number,
+                workstation_id,
+                category,
+                description,
+                evidence_uri,
+                recorded_by,
+                status,
+                resolution_notes,
+                resolved_by,
+                resolved_at,
+                created_at,
+            )| {
+                map_incident_row(
+                    id,
+                    package_id,
+                    candidate_number,
+                    workstation_id,
+                    category,
+                    description,
+                    evidence_uri,
+                    recorded_by,
+                    status,
+                    resolution_notes,
+                    resolved_by,
+                    resolved_at,
+                    created_at,
+                )
+            },
+        )
+        .collect())
+}
+
+pub async fn get_incident(pool: &PgPool, id: Uuid) -> Result<Option<IncidentRecord>> {
+    let row = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            Option<String>,
+            Option<Uuid>,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+        ),
+    >(
+        "SELECT id, package_id, candidate_number, workstation_id, category, description,
+                evidence_uri, recorded_by, status, resolution_notes, resolved_by,
+                resolved_at::text, created_at::text
+         FROM exam_incidents WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map(
+        |(
+            id,
+            package_id,
+            candidate_number,
+            workstation_id,
+            category,
+            description,
+            evidence_uri,
+            recorded_by,
+            status,
+            resolution_notes,
+            resolved_by,
+            resolved_at,
+            created_at,
+        )| {
+            map_incident_row(
+                id,
+                package_id,
+                candidate_number,
+                workstation_id,
+                category,
+                description,
+                evidence_uri,
+                recorded_by,
+                status,
+                resolution_notes,
+                resolved_by,
+                resolved_at,
+                created_at,
+            )
+        },
+    ))
+}
+
+pub async fn create_incident(
+    pool: &PgPool,
+    package_id: &str,
+    category: &str,
+    description: Option<&str>,
+    candidate_number: Option<&str>,
+    workstation_id: Option<Uuid>,
+    evidence_uri: Option<&str>,
+    recorded_by: Option<&str>,
+) -> Result<IncidentRecord> {
+    let package_id = package_id.trim();
+    if package_id.is_empty() {
+        bail!("package_id required");
+    }
+    if !incident_category_ok(category) {
+        bail!("invalid incident category `{category}`");
+    }
+    let id = Uuid::new_v4();
+    let candidate = candidate_number
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let description = description
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let evidence_uri = evidence_uri
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let recorded_by = recorded_by
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    sqlx::query(
+        r#"
+        INSERT INTO exam_incidents (
+            id, package_id, candidate_number, workstation_id, category,
+            description, evidence_uri, recorded_by, status
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'open')
+        "#,
+    )
+    .bind(id)
+    .bind(package_id)
+    .bind(&candidate)
+    .bind(workstation_id)
+    .bind(category)
+    .bind(&description)
+    .bind(&evidence_uri)
+    .bind(&recorded_by)
+    .execute(pool)
+    .await?;
+
+    get_incident(pool, id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("incident missing after insert"))
+}
+
+pub async fn resolve_incident(
+    pool: &PgPool,
+    id: Uuid,
+    resolution_notes: Option<&str>,
+    resolved_by: Option<&str>,
+) -> Result<IncidentRecord> {
+    let existing = get_incident(pool, id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("incident_not_found"))?;
+    if existing.status == "resolved" {
+        return Ok(existing);
+    }
+    let notes = resolution_notes
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let by = resolved_by
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    sqlx::query(
+        r#"
+        UPDATE exam_incidents
+        SET status = 'resolved',
+            resolution_notes = COALESCE($2, resolution_notes),
+            resolved_by = COALESCE($3, resolved_by),
+            resolved_at = NOW()
+        WHERE id = $1
+        "#,
+    )
+    .bind(id)
+    .bind(&notes)
+    .bind(&by)
+    .execute(pool)
+    .await?;
+
+    get_incident(pool, id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("incident missing after resolve"))
 }
 
 pub async fn register_hardware(

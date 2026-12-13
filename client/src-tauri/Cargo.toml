@@ -16,6 +16,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 reqwest = { workspace = true }
@@ -23,3 +25,4 @@ tokio = { workspace = true }
 uuid = { workspace = true }
 anyhow = { workspace = true }
 dirs = "6"
+url = "2"

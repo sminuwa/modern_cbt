@@ -2,7 +2,7 @@
 
 **Stage F – PRODUCTION READINESS**
 
-> Status: `pending`
+> Status: `done` (lite — see [phase-20-notes.md](./phase-20-notes.md))
 
 ---
 

@@ -2,7 +2,7 @@
 
 **Stage E – EXAMINATION OPERATIONS**
 
-> Status: `pending`
+> Status: `done` (V1 — centre Runtime incidents + Manager surfaces; Master Live Monitoring deferred)
 
 ---
 

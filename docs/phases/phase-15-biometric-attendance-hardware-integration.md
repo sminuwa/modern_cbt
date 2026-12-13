@@ -2,7 +2,7 @@
 
 **Stage D – CANDIDATE DESKTOP CLIENT**
 
-> Status: `in_progress` (lite: device webcam attendance + in-exam preview; fingerprint deferred)
+> Status: `done` (lite: device webcam attendance + in-exam preview; fingerprint / SDK hardware → future)
 
 ---
 

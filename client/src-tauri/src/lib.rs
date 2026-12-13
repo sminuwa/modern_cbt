@@ -5,8 +5,9 @@ mod runtime;
 
 use config::{load_config, save_config, ClientConfig};
 use discovery::{discover_http, discover_udp, DiscoveredCentre};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::Window;
+use tauri_plugin_updater::UpdaterExt;
 
 #[tauri::command]
 fn app_info() -> Result<Value, String> {
@@ -20,6 +21,56 @@ fn app_info() -> Result<Value, String> {
         "runtime_base_url": cfg.runtime_base_url,
         "registered": cfg.registered,
         "centre_name": cfg.centre_name,
+    }))
+}
+
+#[tauri::command]
+async fn check_desktop_update() -> Result<Value, String> {
+    let cfg = load_config()?;
+    let mut data = runtime::check_desktop_update(&cfg).await?;
+    if let Some(obj) = data.as_object_mut() {
+        let base = cfg.runtime_base_url.trim_end_matches('/');
+        let current = env!("CARGO_PKG_VERSION");
+        obj.insert(
+            "silent_endpoint".into(),
+            json!(format!(
+                "{base}/v1/updates/candidate-client/tauri?current={current}"
+            )),
+        );
+    }
+    Ok(data)
+}
+
+#[tauri::command]
+async fn silent_update_install(app: tauri::AppHandle, endpoint: String) -> Result<Value, String> {
+    let url = endpoint
+        .parse::<url::Url>()
+        .map_err(|e| format!("Invalid update endpoint: {e}"))?;
+    let updater = app
+        .updater_builder()
+        .endpoints(vec![url])
+        .map_err(|e| e.to_string())?
+        .version_comparator(|current, remote| remote.version > current)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(json!({
+            "installed": false,
+            "reason": "no_update",
+        }));
+    };
+
+    let version = update.version.clone();
+    update
+        .download_and_install(|_chunk_len, _content_len| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(json!({
+        "installed": true,
+        "version": version,
+        "relaunch_needed": true,
     }))
 }
 
@@ -145,23 +196,41 @@ async fn start_exam(package_id: String, candidate_number: String) -> Result<Valu
 }
 
 #[tauri::command]
+async fn candidate_logout() -> Result<Value, String> {
+    let cfg = load_config()?;
+    runtime::logout(&cfg).await
+}
+
+#[tauri::command]
 async fn save_answers(
     package_id: String,
     candidate_number: String,
     answers: Value,
+    marked_for_review: Option<Value>,
 ) -> Result<Value, String> {
     let cfg = load_config()?;
     let event_id = uuid::Uuid::new_v4().to_string();
+    let review = marked_for_review.unwrap_or(Value::Array(vec![]));
     let _ = queue::enqueue_local(
         "answers",
         &package_id,
         &serde_json::json!({
             "candidate_number": candidate_number,
             "answers": answers,
+            "marked_for_review": review,
             "client_event_id": event_id,
         }),
     )?;
-    match runtime::save_answers(&cfg, &package_id, &candidate_number, &event_id, answers).await {
+    match runtime::save_answers(
+        &cfg,
+        &package_id,
+        &candidate_number,
+        &event_id,
+        answers,
+        review,
+    )
+    .await
+    {
         Ok(v) => {
             let _ = queue::ack_local(&event_id);
             Ok(v)
@@ -175,19 +244,30 @@ async fn submit_exam(
     package_id: String,
     candidate_number: String,
     answers: Value,
+    marked_for_review: Option<Value>,
 ) -> Result<Value, String> {
     let cfg = load_config()?;
     let event_id = uuid::Uuid::new_v4().to_string();
+    let review = marked_for_review.unwrap_or(Value::Array(vec![]));
     let _ = queue::enqueue_local(
         "submit",
         &package_id,
         &serde_json::json!({
             "candidate_number": candidate_number,
             "answers": answers,
+            "marked_for_review": review,
             "client_event_id": event_id,
         }),
     )?;
-    match runtime::submit_exam(&cfg, &package_id, &candidate_number, &event_id, answers).await
+    match runtime::submit_exam(
+        &cfg,
+        &package_id,
+        &candidate_number,
+        &event_id,
+        answers,
+        review,
+    )
+    .await
     {
         Ok(v) => {
             let _ = queue::ack_local(&event_id);
@@ -275,8 +355,12 @@ fn restore_window_chrome(window: Window) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            check_desktop_update,
+            silent_update_install,
             get_config,
             save_client_config,
             discover_centres,
@@ -286,6 +370,7 @@ pub fn run() {
             heartbeat,
             ping_runtime,
             candidate_login,
+            candidate_logout,
             start_exam,
             save_answers,
             submit_exam,

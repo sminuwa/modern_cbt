@@ -235,6 +235,44 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// Public Runtime GET (no admin bearer) — used for desktop update checks.
+pub async fn public_get(path: &str) -> Result<Value, String> {
+    let url = format!("{}{path}", base_url());
+    let res = client()
+        .await?
+        .get(url)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("Runtime unreachable: {e}"))?;
+    let status = res.status();
+    let body: Value = res.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("GET {path} HTTP {status}: {body}"));
+    }
+    Ok(body)
+}
+
+pub async fn check_desktop_update(app: &str, current: &str) -> Result<Value, String> {
+    let path = format!(
+        "/v1/updates/{}?current={}",
+        app,
+        urlencoding_simple(current)
+    );
+    public_get(&path).await
+}
+
+fn urlencoding_simple(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 async fn admin_get(path: &str) -> Result<Value, String> {
     let url = format!("{}{path}", base_url());
     let res = client()
@@ -357,8 +395,12 @@ pub async fn sync_credentials_clear() -> Result<Value, String> {
     admin_delete("/v1/admin/sync/credentials").await
 }
 
-pub async fn sync_pull() -> Result<Value, String> {
-    admin_post("/v1/admin/sync/pull", &serde_json::json!({})).await
+pub async fn sync_pull(reset_attempts: bool) -> Result<Value, String> {
+    admin_post(
+        "/v1/admin/sync/pull",
+        &serde_json::json!({ "reset_attempts": reset_attempts }),
+    )
+    .await
 }
 
 pub async fn sync_push() -> Result<Value, String> {
@@ -476,6 +518,41 @@ pub async fn hardware_diagnose(device_id: String, status: String) -> Result<Valu
     admin_post(
         &format!("/v1/admin/hardware/{device_id}/diagnose"),
         &serde_json::json!({ "status": status }),
+    )
+    .await
+}
+
+pub async fn incidents_list(exam_id: Option<String>, status: Option<String>) -> Result<Value, String> {
+    let mut path = "/v1/admin/incidents".to_string();
+    let mut qs = Vec::new();
+    if let Some(id) = exam_id.filter(|s| !s.is_empty()) {
+        qs.push(format!("exam_id={id}"));
+    }
+    if let Some(st) = status.filter(|s| !s.is_empty()) {
+        qs.push(format!("status={st}"));
+    }
+    if !qs.is_empty() {
+        path.push('?');
+        path.push_str(&qs.join("&"));
+    }
+    admin_get(&path).await
+}
+
+pub async fn incidents_create(body: Value) -> Result<Value, String> {
+    admin_post("/v1/admin/incidents", &body).await
+}
+
+pub async fn incidents_resolve(
+    incident_id: String,
+    resolution_notes: Option<String>,
+    resolved_by: Option<String>,
+) -> Result<Value, String> {
+    admin_post(
+        &format!("/v1/admin/incidents/{incident_id}/resolve"),
+        &serde_json::json!({
+            "resolution_notes": resolution_notes,
+            "resolved_by": resolved_by,
+        }),
     )
     .await
 }

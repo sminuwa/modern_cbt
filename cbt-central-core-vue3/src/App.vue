@@ -21,6 +21,10 @@ import QuestionBanksView from './components/QuestionBanksView.vue'
 import QuestionTopicsView from './components/QuestionTopicsView.vue'
 import ExaminationsView from './components/ExaminationsView.vue'
 import ApprovalQueueView from './components/ApprovalQueueView.vue'
+import ResultsView from './components/ResultsView.vue'
+import AnalyticsView from './components/AnalyticsView.vue'
+import ReportsView from './components/ReportsView.vue'
+import LiveMonitoringView from './components/LiveMonitoringView.vue'
 import GeneralSettingsView from './components/GeneralSettingsView.vue'
 import PageHeader from './components/PageHeader.vue'
 import PanelCard from './components/PanelCard.vue'
@@ -78,11 +82,7 @@ const SLUG_TO_NAV = Object.fromEntries(
 const COMING_SOON_NAV = new Set([
   'System Logs',
   'Synchronization',
-  'Live Monitoring',
   'Incidents',
-  'Results',
-  'Analytics',
-  'Reports',
   'Security',
   'Integrations',
 ])
@@ -996,6 +996,10 @@ function chooseTheme(next) {
             <QuestionTopicsView v-else-if="activeNav === 'Topics'" />
             <ExaminationsView v-else-if="activeNav === 'Exams'" />
             <ApprovalQueueView v-else-if="activeNav === 'Approval Queue'" />
+            <ResultsView v-else-if="activeNav === 'Results'" />
+            <AnalyticsView v-else-if="activeNav === 'Analytics'" />
+            <ReportsView v-else-if="activeNav === 'Reports'" />
+            <LiveMonitoringView v-else-if="activeNav === 'Live Monitoring'" />
             <GeneralSettingsView v-else-if="activeNav === 'General Settings'" />
 
             <PanelCard

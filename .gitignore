@@ -33,6 +33,11 @@ master/frontend/dist/
 !.env.example
 **/sync_credentials.json
 
+# Desktop updater private key (public .pub may be committed via app config)
+signing/*.key
+!signing/*.key.pub
+signing/*.key.pub.bak
+
 # Logs
 *.log
 npm-debug.log*

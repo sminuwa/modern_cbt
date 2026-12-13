@@ -532,6 +532,81 @@ export const api = {
       method: 'POST',
     }),
 
+  results: (collegeId, params = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''),
+    ).toString()
+    return request(`/colleges/${collegeId}/results${qs ? `?${qs}` : ''}`)
+  },
+  result: (collegeId, resultId) =>
+    request(`/colleges/${collegeId}/results/${resultId}`),
+  approveResult: (collegeId, resultId) =>
+    request(`/colleges/${collegeId}/results/${resultId}/approve`, { method: 'POST' }),
+  publishResult: (collegeId, resultId) =>
+    request(`/colleges/${collegeId}/results/${resultId}/publish`, { method: 'POST' }),
+  scoreInboundResults: (collegeId, examId, body = {}) =>
+    request(`/colleges/${collegeId}/examinations/${examId}/score-inbound`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  monitoringOverview: (collegeId, params = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''),
+    ).toString()
+    return request(`/colleges/${collegeId}/monitoring/overview${qs ? `?${qs}` : ''}`)
+  },
+  monitoringCentres: (collegeId, params = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''),
+    ).toString()
+    return request(`/colleges/${collegeId}/monitoring/centres${qs ? `?${qs}` : ''}`)
+  },
+  monitoringActivity: (collegeId, params = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''),
+    ).toString()
+    return request(`/colleges/${collegeId}/monitoring/activity${qs ? `?${qs}` : ''}`)
+  },
+
+  reportsSummary: (collegeId, params = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''),
+    ).toString()
+    return request(`/colleges/${collegeId}/reports/summary${qs ? `?${qs}` : ''}`)
+  },
+  reportsAttendance: (collegeId, params = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''),
+    ).toString()
+    return request(`/colleges/${collegeId}/reports/attendance${qs ? `?${qs}` : ''}`)
+  },
+  exportResults: async (collegeId, params = {}) => {
+    const token = localStorage.getItem('cbt_token')
+    const collegeHeader = localStorage.getItem('cbt_college_id')
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''),
+    ).toString()
+    const response = await fetch(
+      `${API_BASE}/colleges/${collegeId}/results/export${qs ? `?${qs}` : ''}`,
+      {
+        headers: {
+          Accept: 'text/csv',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(collegeHeader ? { 'X-College-Id': collegeHeader } : {}),
+        },
+      },
+    )
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}))
+      throw new Error(payload?.error?.message || payload?.message || 'Export failed')
+    }
+    const blob = await response.blob()
+    const disposition = response.headers.get('Content-Disposition') || ''
+    const match = disposition.match(/filename="?([^"]+)"?/i)
+    return { blob, filename: match?.[1] || `results-${collegeId}.csv` }
+  },
+
   centres: (params = {}) => {
     const qs = new URLSearchParams(
       Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''),

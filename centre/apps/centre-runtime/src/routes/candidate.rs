@@ -1,8 +1,10 @@
 //! Public LAN APIs for the Candidate Client (Phase 14).
 //! Not under `/admin` — reachable from examination workstations.
 
+use std::net::SocketAddr;
+
 use axum::{
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -11,10 +13,10 @@ use serde_json::{json, Value};
 
 use crate::ops::{
     apply_candidate_session_action, candidate_password_matches, check_in, centre_config_for_candidate,
-    ensure_live_candidate_session, eligible_exams_for_candidate, evaluate_candidate_attempt,
-    find_attendance, find_roster_candidate, latest_candidate_answers, load_candidate_paper,
-    load_roster_meta, persist_candidate_answers, register_workstation, update_attendance_camera,
-    CandidateSessionAction,
+    clear_workstation_occupancy, ensure_live_candidate_session, eligible_exams_for_candidate,
+    evaluate_candidate_attempt, find_attendance, find_roster_candidate, latest_candidate_answers,
+    load_candidate_paper, load_roster_meta, persist_candidate_answers, register_workstation,
+    set_workstation_occupancy, update_attendance_camera, CandidateSessionAction,
 };
 use crate::routes::ops::OpsError;
 use crate::state::AppState;
@@ -32,6 +34,7 @@ pub struct LoginBody {
 /// Authenticate with candidate number + first-name password against the local roster.
 pub async fn login(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(body): Json<LoginBody>,
 ) -> Result<Json<Value>, OpsError> {
     let number = body.candidate_number.trim();
@@ -79,23 +82,6 @@ pub async fn login(
         ));
     }
 
-    // Soft-register this PC on the exam LAN (no centre join secret for candidates).
-    if let Some(device_id) = body
-        .device_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let _ = register_workstation(
-            &state.pool,
-            device_id,
-            body.display_name.clone(),
-            None,
-            body.client_version.clone(),
-        )
-        .await;
-    }
-
     let centre_name = state.link.read().await.centre_name.clone();
     let primary = &eligible[0].1;
     let primary_meta = load_roster_meta(&state.pool, &eligible[0].0.package_id, &primary.candidate_number)
@@ -139,6 +125,51 @@ pub async fn login(
     let centre_config = centre_config_for_candidate(&state.pool)
         .await
         .map_err(OpsError::from)?;
+
+    // Soft-register this PC and attach the signed-in candidate for Manager occupancy.
+    if let Some(device_id) = body
+        .device_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Err(err) = register_workstation(
+            &state.pool,
+            device_id,
+            body.display_name.clone(),
+            Some(addr.ip().to_string()),
+            body.client_version.clone(),
+        )
+        .await
+        {
+            tracing::warn!(error = %err, device_id, "login: workstation register failed");
+        }
+        let sole_package = if eligible.len() == 1 {
+            Some(eligible[0].0.package_id.as_str())
+        } else {
+            None
+        };
+        if let Err(err) = set_workstation_occupancy(
+            &state.pool,
+            device_id,
+            &primary.candidate_number,
+            &primary.candidate_name,
+            sole_package,
+        )
+        .await
+        {
+            tracing::warn!(error = %err, device_id, "login: occupancy update failed");
+        }
+        state.ops_hub.publish(json!({
+            "type": "workstation.occupancy",
+            "action": "login",
+            "device_id": device_id,
+            "candidate_number": primary.candidate_number,
+            "candidate_name": primary.candidate_name,
+            "package_id": sole_package,
+        }));
+    }
+
     Ok(Json(json!({
         "data": {
             "centre_name": centre_name,
@@ -319,6 +350,21 @@ pub async fn start_exam(
     let centre_config = centre_config_for_candidate(&state.pool)
         .await
         .map_err(OpsError::from)?;
+    if let Some(device_id) = body
+        .device_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = set_workstation_occupancy(
+            &state.pool,
+            device_id,
+            &cand.candidate_number,
+            &cand.candidate_name,
+            Some(package_id.as_str()),
+        )
+        .await;
+    }
     state.ops_hub.publish(json!({
         "type": "candidate.session",
         "action": "start",
@@ -345,6 +391,7 @@ pub struct AnswersBody {
     pub candidate_number: String,
     pub client_event_id: Option<String>,
     pub answers: Value,
+    pub marked_for_review: Option<Value>,
 }
 
 pub async fn save_answers(
@@ -362,6 +409,7 @@ pub async fn save_answers(
     }
     let payload = json!({
         "answers": body.answers,
+        "marked_for_review": body.marked_for_review.clone().unwrap_or(json!([])),
         "saved_at": chrono::Utc::now().to_rfc3339(),
     });
     let id = persist_candidate_answers(
@@ -386,6 +434,37 @@ pub struct SubmitBody {
     pub candidate_number: String,
     pub client_event_id: Option<String>,
     pub answers: Option<Value>,
+    pub marked_for_review: Option<Value>,
+    pub device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LogoutBody {
+    pub device_id: String,
+}
+
+/// Clear live occupancy when the Candidate Client returns to the login screen.
+pub async fn logout(
+    State(state): State<AppState>,
+    Json(body): Json<LogoutBody>,
+) -> Result<Json<Value>, OpsError> {
+    let device_id = body.device_id.trim();
+    if device_id.is_empty() {
+        return Err(OpsError::msg(
+            StatusCode::BAD_REQUEST,
+            "device_required",
+            "Device id is required.",
+        ));
+    }
+    clear_workstation_occupancy(&state.pool, device_id)
+        .await
+        .map_err(OpsError::from)?;
+    state.ops_hub.publish(json!({
+        "type": "workstation.occupancy",
+        "action": "logout",
+        "device_id": device_id,
+    }));
+    Ok(Json(json!({ "data": { "cleared": true } })))
 }
 
 pub async fn submit_exam(
@@ -404,6 +483,7 @@ pub async fn submit_exam(
     let answers = body.answers.unwrap_or(json!({}));
     let payload = json!({
         "answers": answers,
+        "marked_for_review": body.marked_for_review.clone().unwrap_or(json!([])),
         "submitted_at": chrono::Utc::now().to_rfc3339(),
     });
     let id = persist_candidate_answers(
@@ -449,10 +529,19 @@ pub async fn submit_exam(
     };
 
     let _ = enqueue_answer_outbound(&state, &package_id, number, "submission", &payload).await;
+    if let Some(device_id) = body
+        .device_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = clear_workstation_occupancy(&state.pool, device_id).await;
+    }
     state.ops_hub.publish(json!({
         "type": "candidate.session",
         "action": "submit",
         "session": session,
+        "device_id": body.device_id,
     }));
 
     Ok(Json(json!({

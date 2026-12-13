@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import UpdateGate from './components/UpdateGate.vue'
 
 type Step = 'login' | 'exams' | 'instructions' | 'exam' | 'done'
 
@@ -16,6 +17,11 @@ const timerExpired = ref(false)
 const centreOnline = ref(true)
 const centreCheckBusy = ref(false)
 const showSubmitConfirm = ref(false)
+type AlertKind = 'error' | 'ok' | 'busy'
+const showAlert = ref(false)
+const alertKind = ref<AlertKind>('error')
+const alertTitle = ref('')
+const alertMessage = ref('')
 
 /** Phase 15-lite attendance camera (device webcam). */
 type CamStatus = 'idle' | 'starting' | 'live' | 'capturing' | 'unavailable'
@@ -25,6 +31,9 @@ const camHint = ref('')
 const camCaptureCount = ref(0)
 const camVideoRef = ref<HTMLVideoElement | null>(null)
 const attendanceCameraEnabled = ref(true)
+const examFullscreenEnabled = ref(true)
+/** True only if this session entered fullscreen/kiosk chrome. */
+const examChromeActive = ref(false)
 let camStream: MediaStream | null = null
 let camCaptureTimers: number[] = []
 
@@ -45,9 +54,15 @@ const session = reactive({
   selected: null as any | null,
   paper: null as any | null,
   answers: {} as Record<string, string>,
+  markedForReview: {} as Record<string, boolean>,
   extra_minutes: 0,
   session_started_at: null as string | null,
 })
+
+const saveStatus = ref<'idle' | 'saving' | 'saved' | 'pending' | 'error'>('idle')
+const reviewCount = computed(
+  () => Object.values(session.markedForReview).filter(Boolean).length,
+)
 
 const questions = computed(() => {
   const paper = session.paper?.paper || session.paper || {}
@@ -65,6 +80,25 @@ const answeredCount = computed(() =>
     const key = itemKey(q, idx)
     return String(session.answers[key] || '').trim().length > 0
   }).length,
+)
+
+function isMarkedForReview(idx: number) {
+  const q = questions.value[idx]
+  if (!q) return false
+  return !!session.markedForReview[itemKey(q, idx)]
+}
+
+function questionSectionLabel(item: any) {
+  return (
+    item?.from_pool_title ||
+    item?.section_title ||
+    item?.section?.title ||
+    ''
+  )
+}
+
+const currentSectionLabel = computed(() =>
+  currentQuestion.value ? questionSectionLabel(currentQuestion.value) : '',
 )
 
 const defaultInstructionSteps = [
@@ -319,6 +353,7 @@ function resumeCountdownAfterFreeze() {
 }
 
 async function leaveExamChrome() {
+  if (!examChromeActive.value) return
   try {
     await invoke('exit_exam_mode')
   } catch {
@@ -331,6 +366,7 @@ async function leaveExamChrome() {
   } catch {
     /* ignore */
   }
+  examChromeActive.value = false
 }
 
 async function finishExamAndLogout(message: string) {
@@ -342,7 +378,7 @@ async function finishExamAndLogout(message: string) {
   stopAttendanceCamera()
   await leaveExamChrome()
   resetToLogin()
-  notice.value = message
+  presentAlert('ok', 'Session complete', message)
 }
 
 function clearAttendanceCaptureTimers() {
@@ -366,8 +402,17 @@ function stopAttendanceCamera() {
 
 function applyCentreConfig(config: any) {
   if (!config || typeof config !== 'object') return
-  if (typeof config.attendance_camera_enabled === 'boolean') {
-    attendanceCameraEnabled.value = config.attendance_camera_enabled
+  if ('attendance_camera_enabled' in config) {
+    attendanceCameraEnabled.value = config.attendance_camera_enabled === true
+    if (!attendanceCameraEnabled.value) {
+      stopAttendanceCamera()
+      camHint.value = ''
+    }
+  }
+  if ('exam_fullscreen_enabled' in config) {
+    examFullscreenEnabled.value = config.exam_fullscreen_enabled === true
+  } else if (config.exam_fullscreen_enabled == null) {
+    examFullscreenEnabled.value = true
   }
 }
 
@@ -520,20 +565,23 @@ async function autoSubmitOnTimeout() {
   if (timeoutSubmitStarted) return
   if (step.value !== 'exam' || !session.selected) return
   timeoutSubmitStarted = true
-  notice.value = 'Time is up. Submitting your answers…'
   busy.value = true
-  error.value = ''
+  presentAlert('busy', 'Time is up', 'Submitting your answers…')
   try {
     if (autosaveTimer) window.clearInterval(autosaveTimer)
     await invoke('submit_exam', {
       packageId: session.selected.package_id,
       candidateNumber: session.candidate_number,
       answers: JSON.parse(JSON.stringify(session.answers || {})),
+      markedForReview: markedForReviewList(),
     })
     await finishExamAndLogout('Time expired — your answers were submitted. Sign in for the next candidate.')
   } catch (e) {
-    error.value = String(e)
-    notice.value = 'Time expired, but submission failed. Try Submit exam again.'
+    presentAlert(
+      'error',
+      'Submission failed',
+      `${String(e)}\n\nTime expired, but submission failed. Try Submit exam again.`,
+    )
     timeoutSubmitStarted = false
   } finally {
     busy.value = false
@@ -553,7 +601,7 @@ onMounted(async () => {
     })
     void bootstrapCentre()
   } catch (e) {
-    error.value = String(e)
+    presentAlert('error', 'Startup failed', e)
   }
 })
 
@@ -587,8 +635,11 @@ async function bootstrapCentre() {
     startConnectivityMonitor()
   } catch {
     centreOnline.value = false
-    notice.value =
-      'Centre not found yet. You can still try login after the Runtime is online, or set the URL under Centre setup.'
+    presentAlert(
+      'ok',
+      'Centre not found yet',
+      'You can still try login after the Runtime is online, or set the URL under Centre setup.',
+    )
     startConnectivityMonitor()
   }
 }
@@ -640,7 +691,7 @@ async function checkCentreReachability() {
     centreOnline.value = true
     if (wasOffline && step.value === 'exam') {
       resumeCountdownAfterFreeze()
-      notice.value = 'Centre server restored. Exam resumed.'
+      presentAlert('ok', 'Centre restored', 'Centre server restored. Exam resumed.')
     }
   } catch {
     connectivityFailStreak += 1
@@ -652,8 +703,7 @@ async function checkCentreReachability() {
       if (wasOnline && step.value === 'exam') {
         pauseCountdownForFreeze()
         showSubmitConfirm.value = false
-        error.value = ''
-        notice.value = ''
+        clearAlert()
       }
     }
   } finally {
@@ -672,24 +722,53 @@ async function saveCentreUrl() {
       config.centre_name = payload.config.centre_name
       config.registered = true
     }
-    notice.value = `Connected to ${config.centre_name || 'centre'}.`
     showCentreSetup.value = false
     centreOnline.value = true
     connectivityFailStreak = 0
     startHeartbeat()
     refreshConnectivityMonitor()
+    presentAlert('ok', 'Connected', `Connected to ${config.centre_name || 'centre'}.`)
   } catch (e) {
     centreOnline.value = false
-    error.value = String(e)
+    presentAlert('error', 'Connection failed', e)
   } finally {
     busy.value = false
   }
+}
+
+function clearAlert() {
+  showAlert.value = false
+  alertTitle.value = ''
+  alertMessage.value = ''
+  alertKind.value = 'error'
+}
+
+function dismissAlert() {
+  if (alertKind.value === 'busy') return
+  clearAlert()
+}
+
+function presentAlert(kind: AlertKind, title: string, message: unknown) {
+  const text =
+    String(message || '').trim() ||
+    (kind === 'ok' ? 'Done.' : kind === 'busy' ? 'Please wait…' : 'Something went wrong. Please try again.')
+  alertKind.value = kind
+  alertTitle.value = title
+  alertMessage.value = text
+  showAlert.value = true
+  error.value = ''
+  notice.value = ''
+}
+
+function presentLoginError(message: unknown) {
+  presentAlert('error', 'Sign-in failed', message)
 }
 
 async function doLogin() {
   busy.value = true
   error.value = ''
   notice.value = ''
+  clearAlert()
   try {
     try {
       await invoke('ensure_centre', { baseUrl: config.runtime_base_url || null })
@@ -720,7 +799,7 @@ async function doLogin() {
       notice.value = ''
     }
   } catch (e) {
-    error.value = String(e)
+    presentLoginError(e)
   } finally {
     busy.value = false
   }
@@ -728,15 +807,18 @@ async function doLogin() {
 
 async function openExam(exam: any) {
   if (!examCanStart(exam)) {
-    error.value = examAttemptsExhausted(exam)
-      ? 'This examination allows only one attempt and it is already complete.'
-      : 'You cannot start this examination right now.'
+    presentAlert(
+      'error',
+      'Cannot start exam',
+      examAttemptsExhausted(exam)
+        ? 'This examination allows only one attempt and it is already complete.'
+        : 'You cannot start this examination right now.',
+    )
     step.value = 'exams'
     return
   }
   busy.value = true
-  error.value = ''
-  notice.value = ''
+  clearAlert()
   try {
     session.selected = exam
     const payload = await invoke<any>('start_exam', {
@@ -755,33 +837,53 @@ async function openExam(exam: any) {
       }
     }
     session.answers = {}
+    session.markedForReview = {}
     const saved = data.saved_answers?.answers
     if (saved && typeof saved === 'object') session.answers = { ...saved }
+    const flagged = data.saved_answers?.marked_for_review
+    if (Array.isArray(flagged)) {
+      for (const key of flagged) {
+        if (key != null && String(key).trim()) session.markedForReview[String(key)] = true
+      }
+    }
     applyCentreConfig(data.centre_config)
     currentIndex.value = 0
+    saveStatus.value = 'idle'
     step.value = 'instructions'
   } catch (e) {
-    error.value = String(e)
+    presentAlert('error', 'Could not open exam', e)
   } finally {
     busy.value = false
   }
 }
 
 async function beginExam() {
-  error.value = ''
+  clearAlert()
   if (!allottedMinutes.value) {
-    error.value = 'This paper has no duration set. Ask the invigilator before starting.'
+    presentAlert(
+      'error',
+      'Exam not ready',
+      'This paper has no duration set. Ask the invigilator before starting.',
+    )
     return
   }
   await checkCentreReachability()
   if (!centreOnline.value) {
-    error.value = 'Centre server is unreachable. Wait for reconnection before starting the exam.'
+    presentAlert(
+      'error',
+      'Centre unreachable',
+      'Centre server is unreachable. Wait for reconnection before starting the exam.',
+    )
     return
   }
-  try {
-    await invoke('enter_exam_mode')
-  } catch {
-    /* browser/dev */
+  examChromeActive.value = false
+  if (examFullscreenEnabled.value) {
+    try {
+      await invoke('enter_exam_mode')
+      examChromeActive.value = true
+    } catch {
+      /* browser/dev */
+    }
   }
   currentIndex.value = 0
   step.value = 'exam'
@@ -802,16 +904,32 @@ async function beginExam() {
   }
 }
 
+function markedForReviewList() {
+  return Object.entries(session.markedForReview)
+    .filter(([, on]) => on)
+    .map(([key]) => key)
+}
+
+function toggleMarkForReview() {
+  if (!currentQuestion.value || examFrozen.value) return
+  const key = itemKey(currentQuestion.value, currentIndex.value)
+  session.markedForReview[key] = !session.markedForReview[key]
+  void autosave()
+}
+
 async function autosave() {
   if (step.value !== 'exam' || !session.selected || examFrozen.value) return
+  saveStatus.value = 'saving'
   try {
     await invoke('save_answers', {
       packageId: session.selected.package_id,
       candidateNumber: session.candidate_number,
       answers: session.answers,
+      markedForReview: markedForReviewList(),
     })
+    saveStatus.value = 'saved'
   } catch {
-    /* queued locally */
+    saveStatus.value = 'pending'
   }
 }
 
@@ -825,14 +943,18 @@ function submit() {
   if (!session.selected) return
   if (busy.value) return
   if (examFrozen.value) {
-    error.value = 'Centre server is unreachable. Exam is paused until it reconnects.'
+    presentAlert(
+      'error',
+      'Centre unreachable',
+      'Centre server is unreachable. Exam is paused until it reconnects.',
+    )
     return
   }
   if (timerExpired.value) {
     void confirmSubmit()
     return
   }
-  error.value = ''
+  clearAlert()
   showSubmitConfirm.value = true
 }
 
@@ -841,13 +963,16 @@ async function confirmSubmit() {
   if (busy.value) return
   if (examFrozen.value) {
     showSubmitConfirm.value = false
-    error.value = 'Centre server is unreachable. Exam is paused until it reconnects.'
+    presentAlert(
+      'error',
+      'Centre unreachable',
+      'Centre server is unreachable. Exam is paused until it reconnects.',
+    )
     return
   }
   showSubmitConfirm.value = false
   busy.value = true
-  error.value = ''
-  notice.value = 'Submitting…'
+  presentAlert('busy', 'Submitting', 'Sending your answers to the centre…')
   const answersPayload = JSON.parse(JSON.stringify(session.answers || {})) as Record<string, string>
   try {
     stopCountdown()
@@ -855,6 +980,7 @@ async function confirmSubmit() {
       packageId: session.selected.package_id,
       candidateNumber: session.candidate_number,
       answers: answersPayload,
+      markedForReview: markedForReviewList(),
     })
     await finishExamAndLogout(
       timerExpired.value
@@ -862,8 +988,7 @@ async function confirmSubmit() {
         : 'Submission accepted. Candidate signed out — ready for the next login.',
     )
   } catch (e) {
-    notice.value = ''
-    error.value = String(e)
+    presentAlert('error', 'Submission failed', e)
   } finally {
     busy.value = false
   }
@@ -1024,7 +1149,7 @@ function onExamKeydown(e: KeyboardEvent) {
   }
 }
 
-function resetToLogin() {
+async function resetToLogin() {
   stopCountdown()
   stopAttendanceCamera()
   countdownPausedForFreeze = false
@@ -1032,6 +1157,11 @@ function resetToLogin() {
   showSubmitConfirm.value = false
   centreOnline.value = true
   connectivityFailStreak = 0
+  try {
+    await invoke('candidate_logout')
+  } catch {
+    /* best-effort: occupancy clears on next login or stale heartbeat */
+  }
   step.value = 'login'
   session.candidate_number = ''
   session.candidate_name = ''
@@ -1040,19 +1170,23 @@ function resetToLogin() {
   session.paper = null
   session.profile = null
   session.answers = {}
+  session.markedForReview = {}
   session.extra_minutes = 0
   session.session_started_at = null
   currentIndex.value = 0
   remainingSeconds.value = 0
   timerExpired.value = false
+  saveStatus.value = 'idle'
   loginForm.candidate_number = ''
   loginForm.password = ''
   showPassword.value = false
   showCentreSetup.value = false
   notice.value = ''
   error.value = ''
+  clearAlert()
   camStatus.value = 'idle'
   camHint.value = ''
+  examChromeActive.value = false
 }
 </script>
 
@@ -1066,6 +1200,7 @@ function resetToLogin() {
       'is-plain': step === 'login' || step === 'done',
     }"
   >
+    <UpdateGate />
     <!-- LOGIN -->
     <section v-if="step === 'login'" class="login-page">
       <div class="login-backdrop" aria-hidden="true">
@@ -1076,47 +1211,44 @@ function resetToLogin() {
         />
       </div>
       <div class="login-stack">
-        <header class="login-hero">
-          <div class="login-brand" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="26" height="26" fill="none">
-              <path
-                d="M3 8.5 12 4l9 4.5-9 4.5L3 8.5Z"
-                fill="currentColor"
-                opacity="0.18"
-              />
-              <path
-                d="M3 8.5 12 4l9 4.5-9 4.5L3 8.5Z"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linejoin="round"
-              />
-              <path
-                d="M6.5 11.2v4.1c0 .5 2.4 2.2 5.5 2.2s5.5-1.7 5.5-2.2v-4.1"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-              <path d="M21 9.2v5.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-            </svg>
-          </div>
-          <p class="login-kicker"><span>Candidate Client</span></p>
-          <h1 class="login-centre-title">
-            <span
-              v-for="(line, idx) in loginCentreLines"
-              :key="idx"
-              class="login-centre-line"
-              :class="{ 'is-primary': idx === 0 && loginCentreLines.length > 1 }"
-            >
-              {{ line }}
-            </span>
-          </h1>
-        </header>
-
-        <p v-if="error" class="login-alert is-danger">{{ error }}</p>
-        <p v-else-if="notice" class="login-alert is-ok">{{ notice }}</p>
-
         <div class="login-card">
+          <header class="login-hero">
+            <div class="login-brand" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="none">
+                <path
+                  d="M3 8.5 12 4l9 4.5-9 4.5L3 8.5Z"
+                  fill="currentColor"
+                  opacity="0.18"
+                />
+                <path
+                  d="M3 8.5 12 4l9 4.5-9 4.5L3 8.5Z"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M6.5 11.2v4.1c0 .5 2.4 2.2 5.5 2.2s5.5-1.7 5.5-2.2v-4.1"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <path d="M21 9.2v5.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </div>
+            <p class="login-kicker"><span>Candidate Client</span></p>
+            <h1 class="login-centre-title">
+              <span
+                v-for="(line, idx) in loginCentreLines"
+                :key="idx"
+                class="login-centre-line"
+                :class="{ 'is-primary': idx === 0 && loginCentreLines.length > 1 }"
+              >
+                {{ line }}
+              </span>
+            </h1>
+          </header>
+
           <div class="login-card-head">
             <h2>Sign in</h2>
             <p class="hint">Enter your candidate number and password (your first name).</p>
@@ -1141,6 +1273,7 @@ function resetToLogin() {
                   v-model="loginForm.candidate_number"
                   class="control"
                   autocomplete="username"
+                  placeholder="Candidate number"
                   @keydown.enter="doLogin"
                 />
               </div>
@@ -1321,11 +1454,6 @@ function resetToLogin() {
             </svg>
           </span>
         </div>
-
-        <p v-if="error" class="picker-alert is-danger">
-          <span class="picker-alert-icon" aria-hidden="true">!</span>
-          <span>{{ error }}</span>
-        </p>
 
         <div v-if="!session.exams.length" class="picker-empty">
           <h2>No papers available</h2>
@@ -1522,8 +1650,6 @@ function resetToLogin() {
           </ul>
         </div>
       </header>
-
-      <p v-if="error" class="banner danger instructions-error">{{ error }}</p>
 
       <div class="instructions-panel">
         <article class="instructions-card">
@@ -1768,10 +1894,11 @@ function resetToLogin() {
               class="q-chip"
               :class="{
                 current: idx === currentIndex,
-                answered: isAnswered(idx) && idx !== currentIndex,
+                answered: isAnswered(idx) && idx !== currentIndex && !isMarkedForReview(idx),
+                review: isMarkedForReview(idx) && idx !== currentIndex,
               }"
               :aria-current="idx === currentIndex ? 'true' : undefined"
-              :aria-label="`Question ${idx + 1}${isAnswered(idx) ? ', answered' : ', unanswered'}`"
+              :aria-label="`Question ${idx + 1}${isAnswered(idx) ? ', answered' : ', unanswered'}${isMarkedForReview(idx) ? ', marked for review' : ''}`"
               @click="goQuestion(idx)"
             >
               {{ idx + 1 }}
@@ -1780,8 +1907,16 @@ function resetToLogin() {
           <ul class="q-legend" aria-hidden="true">
             <li><i class="swatch current" /> Current</li>
             <li><i class="swatch answered" /> Answered</li>
+            <li><i class="swatch review" /> Review</li>
             <li><i class="swatch open" /> Open</li>
           </ul>
+          <p class="save-status" aria-live="polite">
+            <template v-if="saveStatus === 'saving'">Saving…</template>
+            <template v-else-if="saveStatus === 'saved'">Answers saved</template>
+            <template v-else-if="saveStatus === 'pending'">Saved locally — will retry</template>
+            <template v-else-if="saveStatus === 'error'">Save failed</template>
+            <template v-else-if="reviewCount">{{ reviewCount }} marked for review</template>
+          </p>
         </div>
 
         <div
@@ -1898,9 +2033,6 @@ function resetToLogin() {
         </header>
 
         <div class="exam-stage">
-          <p v-if="error" class="banner danger exam-banner">{{ error }}</p>
-          <p v-else-if="notice" class="banner ok exam-banner">{{ notice }}</p>
-
           <div v-if="!currentQuestion" class="empty pad">
             Paper has no fixed items yet. You can still submit for connectivity testing.
           </div>
@@ -1908,6 +2040,7 @@ function resetToLogin() {
           <article v-else class="question-card" :key="itemKey(currentQuestion, currentIndex)">
             <div class="question-card-head">
               <span class="question-badge">Question {{ currentIndex + 1 }} of {{ questions.length }}</span>
+              <span v-if="currentSectionLabel" class="question-section">{{ currentSectionLabel }}</span>
               <span v-if="questionTypeLabel" class="question-type">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true">
                   <circle cx="12" cy="12" r="7.25" stroke="currentColor" stroke-width="1.7" />
@@ -1915,6 +2048,15 @@ function resetToLogin() {
                 </svg>
                 {{ questionTypeLabel }}
               </span>
+              <button
+                type="button"
+                class="mark-review"
+                :class="{ on: isMarkedForReview(currentIndex) }"
+                :aria-pressed="isMarkedForReview(currentIndex) ? 'true' : 'false'"
+                @click="toggleMarkForReview"
+              >
+                {{ isMarkedForReview(currentIndex) ? 'Marked for review' : 'Mark for review' }}
+              </button>
             </div>
             <div class="stem" v-html="stem(currentQuestion)" />
             <div
@@ -2037,6 +2179,33 @@ function resetToLogin() {
         </div>
       </div>
     </div>
+
+    <div
+      v-if="showAlert"
+      class="app-alert-modal"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="app-alert-title"
+      aria-describedby="app-alert-copy"
+      @keydown.escape.prevent="dismissAlert"
+    >
+      <div
+        class="app-alert-card"
+        :class="{
+          'is-ok': alertKind === 'ok',
+          'is-danger': alertKind === 'error',
+          'is-busy': alertKind === 'busy',
+        }"
+      >
+        <h2 id="app-alert-title">{{ alertTitle }}</h2>
+        <p id="app-alert-copy">{{ alertMessage }}</p>
+        <div v-if="alertKind !== 'busy'" class="app-alert-actions">
+          <button type="button" class="btn primary" @click="dismissAlert">
+            {{ alertKind === 'ok' ? 'Continue' : 'Try again' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -2113,10 +2282,10 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
 .login-stack {
   position: relative;
   z-index: 1;
-  width: min(100%, 34rem);
+  width: min(100%, 28rem);
   display: grid;
   justify-items: stretch;
-  gap: 1.35rem;
+  gap: 0;
   text-align: center;
 }
 .login-hero {
@@ -2124,6 +2293,7 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
   gap: 0.45rem;
   justify-items: center;
   width: 100%;
+  margin-bottom: 1.15rem;
 }
 .login-brand {
   width: 3.15rem;
@@ -2131,11 +2301,10 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
   border-radius: 0.95rem;
   display: grid;
   place-items: center;
-  background: #fff;
+  background: #edf4ff;
   color: #1f6fff;
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.9) inset,
-    0 10px 24px -14px rgba(20, 48, 96, 0.45);
+  border: 1px solid #d7e8ff;
+  box-shadow: 0 8px 18px -14px rgba(20, 48, 96, 0.4);
   margin-bottom: 0.2rem;
 }
 .login-kicker {
@@ -2163,8 +2332,7 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
   justify-items: center;
   gap: 0.05rem;
   width: 100%;
-  max-width: min(100%, 34rem);
-  font-size: clamp(1.55rem, 3.4vw, 1.95rem);
+  font-size: clamp(1.35rem, 3vw, 1.7rem);
   letter-spacing: -0.03em;
   line-height: 1.2;
   color: #123157;
@@ -2183,7 +2351,7 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
   }
 }
 .login-alert {
-  margin: 0;
+  margin: 0 0 1rem;
   padding: 0.7rem 0.9rem;
   border-radius: 12px;
   font-size: 0.9rem;
@@ -2201,14 +2369,14 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
   border: 1px solid #c6ead4;
 }
 .login-card {
-  width: min(100%, 24.5rem);
+  width: 100%;
   margin: 0;
   justify-self: center;
   text-align: center;
-  padding: 1.75rem 1.5rem 1.4rem;
+  padding: 1.85rem 1.55rem 1.45rem;
   border-radius: 1.45rem;
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.8);
   backdrop-filter: blur(16px) saturate(1.15);
   -webkit-backdrop-filter: blur(16px) saturate(1.15);
   box-shadow:
@@ -2216,7 +2384,9 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
     0 24px 50px -28px rgba(20, 49, 90, 0.58);
 }
 .login-card-head {
-  margin-bottom: 1.25rem;
+  margin: 0 0 1.25rem;
+  padding-top: 1.15rem;
+  border-top: 1px solid #e6edf5;
 }
 .login-card h2 {
   margin: 0 0 0.45rem;
@@ -3204,8 +3374,11 @@ label.mt { margin-top: 0.85rem; }
 /* Exam layout */
 .exam-layout {
   position: relative;
-  min-height: 100vh;
-  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+  overflow: hidden;
   display: grid;
   grid-template-columns: minmax(22.5rem, 24.5rem) minmax(0, 1fr);
 }
@@ -3314,6 +3487,56 @@ label.mt { margin-top: 0.85rem; }
   justify-content: flex-end;
   gap: 0.55rem;
 }
+.app-alert-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+  background: rgba(7, 24, 51, 0.55);
+  backdrop-filter: blur(2px);
+}
+.app-alert-card {
+  width: min(24rem, 100%);
+  padding: 1.35rem 1.4rem 1.2rem;
+  border-radius: 1rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  box-shadow: 0 24px 48px -28px rgba(7, 24, 51, 0.55);
+  text-align: left;
+}
+.app-alert-card h2 {
+  margin: 0 0 0.45rem;
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+.app-alert-card.is-danger h2 {
+  color: var(--danger);
+}
+.app-alert-card.is-ok h2 {
+  color: var(--ok);
+}
+.app-alert-card.is-busy h2 {
+  color: var(--azure);
+}
+.app-alert-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.app-alert-card:not(.is-busy) p {
+  margin-bottom: 1.1rem;
+}
+.app-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.55rem;
+}
 .centre-freeze-hint {
   margin-top: 0.7rem !important;
   font-size: 0.82rem !important;
@@ -3326,10 +3549,11 @@ label.mt { margin-top: 0.85rem; }
   padding: 1.15rem 1rem 1.05rem;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  min-height: 100vh;
-  min-height: 100dvh;
-  overflow-y: auto;
+  gap: 0.85rem;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
   min-width: 0;
   border-right: 1px solid #d7e2ef;
   z-index: 1;
@@ -3337,32 +3561,33 @@ label.mt { margin-top: 0.85rem; }
 }
 .sidebar-top {
   display: grid;
-  gap: 0.95rem;
+  gap: 0.85rem;
   min-width: 0;
+  flex: 0 0 auto;
 }
 .profile { display: flex; gap: 0.75rem; align-items: center; min-width: 0; }
 .profile-card {
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  text-align: center;
-  gap: 0.65rem;
-  padding: 0.85rem 0.75rem 0.9rem;
+  text-align: left;
+  gap: 0.75rem;
+  padding: 0.7rem 0.8rem;
   border-radius: 14px;
   background: #f3f6fb;
   border: 1px solid #e4ebf4;
 }
 .photo {
   position: relative;
-  width: 4.25rem;
-  height: 4.25rem;
-  border-radius: 1rem;
+  width: 3.15rem;
+  height: 3.15rem;
+  border-radius: 0.85rem;
   background: linear-gradient(180deg, #2f7dff 0%, #1a63ef 100%);
   border: 0;
   color: #fff;
   display: grid;
   place-items: center;
   font-weight: 750;
-  font-size: 1.15rem;
+  font-size: 0.95rem;
   overflow: visible;
   flex: 0 0 auto;
   box-shadow: 0 12px 24px -14px rgba(10, 70, 180, 0.85);
@@ -3386,13 +3611,13 @@ label.mt { margin-top: 0.85rem; }
 }
 .profile-text {
   display: grid;
-  gap: 0.15rem;
+  gap: 0.12rem;
   min-width: 0;
-  justify-items: center;
-  width: 100%;
+  justify-items: start;
+  flex: 1 1 auto;
 }
 .profile-text strong {
-  font-size: 1.02rem;
+  font-size: 0.95rem;
   line-height: 1.25;
   overflow-wrap: anywhere;
   letter-spacing: -0.015em;
@@ -3401,44 +3626,33 @@ label.mt { margin-top: 0.85rem; }
 }
 .profile-text .mono {
   color: #6b7c95;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
 }
 .details {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 0.7rem;
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  gap: 0.45rem;
 }
 .details-card {
-  padding: 0.85rem 0.9rem;
+  padding: 0.65rem 0.7rem;
   border-radius: 14px;
   background: #f3f6fb;
   border: 1px solid #e4ebf4;
 }
 .details li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.7rem;
-  align-items: center;
+  grid-template-columns: 1fr;
+  gap: 0.15rem;
+  align-items: start;
   min-width: 0;
   color: #5d7391;
+  padding: 0.15rem 0.2rem;
 }
 .detail-icon {
-  width: 2.35rem;
-  height: 2.35rem;
-  border-radius: 0.7rem;
-  display: grid;
-  place-items: center;
-  flex: none;
-  color: #1a73ff;
-  background: #e8f1ff;
-  border: 1px solid #d7e6f8;
-}
-.detail-icon svg {
-  width: 1.2rem;
-  height: 1.2rem;
-  display: block;
+  display: none;
 }
 .details li > span:not(.detail-icon) {
   display: grid;
@@ -3447,14 +3661,14 @@ label.mt { margin-top: 0.85rem; }
 }
 .details em {
   font-style: normal;
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   text-transform: none;
   letter-spacing: 0;
   color: #7a8da8;
   font-weight: 500;
 }
 .details strong {
-  font-size: 0.95rem;
+  font-size: 0.86rem;
   color: #123157;
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -3468,18 +3682,26 @@ label.mt { margin-top: 0.85rem; }
   font-weight: 600;
 }
 .q-nav {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 0.55rem;
   padding-top: 0.15rem;
   border-top: 0;
   flex: 1 1 auto;
   min-height: 0;
-  align-content: start;
+  overflow: hidden;
+}
+.q-nav-head,
+.q-progress,
+.q-legend,
+.save-status,
+.q-nav > .faint {
+  flex: 0 0 auto;
 }
 .cam-strip {
   display: grid;
-  gap: 0.4rem;
-  margin-top: 0.35rem;
+  gap: 0.35rem;
+  margin-top: auto;
   padding-top: 0.65rem;
   border-top: 1px solid #d7e2ef;
   flex: 0 0 auto;
@@ -3524,7 +3746,7 @@ label.mt { margin-top: 0.85rem; }
   position: relative;
   width: 100%;
   aspect-ratio: 4 / 3;
-  max-height: 148px;
+  max-height: min(132px, 18vh);
   border-radius: 10px;
   overflow: hidden;
   background: #0b1c33;
@@ -3595,11 +3817,14 @@ label.mt { margin-top: 0.85rem; }
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 0.32rem;
-  max-height: calc((1.95rem * 10) + (0.32rem * 9) + 0.2rem);
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.1rem;
   scrollbar-width: thin;
   scrollbar-color: #b7c6d8 transparent;
+  align-content: start;
 }
 .q-chip {
   border: 1px solid #d5deea;
@@ -3626,11 +3851,23 @@ label.mt { margin-top: 0.85rem; }
   outline-offset: 2px;
 }
 .q-chip.answered { background: #14915f; border-color: #14915f; color: #fff; }
+.q-chip.review {
+  background: #f3b23a;
+  border-color: #e09a12;
+  color: #3d2a05;
+}
 .q-chip.current {
   background: #1a73ff;
   border-color: #1a73ff;
   color: #fff;
   box-shadow: 0 0 0 2px rgba(26, 115, 255, 0.22);
+}
+.save-status {
+  margin: 0.15rem 0 0;
+  min-height: 1rem;
+  font-size: 0.72rem;
+  color: #6b7c95;
+  font-weight: 550;
 }
 .q-legend {
   list-style: none;
@@ -3660,6 +3897,10 @@ label.mt { margin-top: 0.85rem; }
   background: #14915f;
   border-color: #14915f;
 }
+.q-legend .swatch.review {
+  background: #f3b23a;
+  border-color: #e09a12;
+}
 .q-legend .swatch.open {
   background: #f4f7fb;
   border-color: #d5deea;
@@ -3688,8 +3929,8 @@ label.mt { margin-top: 0.85rem; }
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
-  min-height: 100vh;
-  min-height: 100dvh;
+  height: 100%;
+  min-height: 0;
   background: #eaf3fb;
   overflow: hidden;
 }
@@ -3876,6 +4117,16 @@ label.mt { margin-top: 0.85rem; }
   font-weight: 700;
   letter-spacing: 0.01em;
 }
+.question-section {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.55rem;
+  border-radius: 999px;
+  background: #eef2f7;
+  color: #3d5270;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
 .question-type {
   display: inline-flex;
   align-items: center;
@@ -3885,6 +4136,24 @@ label.mt { margin-top: 0.85rem; }
   font-weight: 600;
 }
 .question-type svg { color: #8fa3bd; }
+.mark-review {
+  margin-left: auto;
+  border: 1px solid #d5deea;
+  background: #fff;
+  color: #3d5270;
+  border-radius: 999px;
+  padding: 0.28rem 0.75rem;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.mark-review:hover { border-color: #c5d2e3; background: #f7fafc; }
+.mark-review.on {
+  background: #fff6e5;
+  border-color: #e09a12;
+  color: #8a5a12;
+}
 .stem {
   line-height: 1.4;
   font-size: 1.08rem;
@@ -4089,16 +4358,33 @@ label.mt { margin-top: 0.85rem; }
 .nav-complete { color: var(--ok); font-weight: 650; }
 
 @media (max-width: 960px) {
-  .exam-layout { grid-template-columns: 1fr; }
-  .sidebar {
-    min-height: auto;
+  .exam-layout {
+    grid-template-columns: 1fr;
+    height: auto;
     max-height: none;
+    overflow: visible;
+  }
+  .sidebar {
+    height: auto;
+    max-height: none;
+    overflow: visible;
     border-right: 0;
     border-bottom: 1px solid #d7e2ef;
   }
+  .q-nav {
+    overflow: visible;
+  }
   .q-grid {
+    flex: 0 0 auto;
     max-height: calc((1.95rem * 6) + (0.32rem * 5) + 0.2rem);
     grid-template-columns: repeat(10, minmax(0, 1fr));
+  }
+  .cam-frame {
+    max-height: 132px;
+  }
+  .exam-main {
+    height: auto;
+    min-height: 70vh;
   }
   .opts.is-binary { grid-template-columns: 1fr; }
   .exam-stage { padding: 0.85rem 1rem; align-content: start; }

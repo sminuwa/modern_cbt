@@ -1,7 +1,9 @@
 mod runtime_client;
 
 use cbt_common::EntityId;
-use serde_json::Value;
+use serde_json::{json, Value};
+use tauri::Manager;
+use tauri_plugin_updater::UpdaterExt;
 
 #[tauri::command]
 fn app_info() -> Value {
@@ -12,6 +14,62 @@ fn app_info() -> Value {
         "phase": "13",
         "note": "Closing this app must never stop Centre Runtime.",
     })
+}
+
+#[tauri::command]
+async fn check_desktop_update() -> Result<Value, String> {
+    let body = runtime_client::check_desktop_update(
+        "centre-manager",
+        env!("CARGO_PKG_VERSION"),
+    )
+    .await?;
+    let mut data = body.get("data").cloned().unwrap_or(body);
+    if let Some(obj) = data.as_object_mut() {
+        let endpoints = runtime_client::endpoints();
+        let base = endpoints.base_url.trim_end_matches('/');
+        let current = env!("CARGO_PKG_VERSION");
+        obj.insert(
+            "silent_endpoint".into(),
+            json!(format!(
+                "{base}/v1/updates/centre-manager/tauri?current={current}"
+            )),
+        );
+    }
+    Ok(data)
+}
+
+/// Download + install a signed update from a Tauri updater JSON endpoint (silent/passive).
+#[tauri::command]
+async fn silent_update_install(app: tauri::AppHandle, endpoint: String) -> Result<Value, String> {
+    let url = endpoint
+        .parse::<url::Url>()
+        .map_err(|e| format!("Invalid update endpoint: {e}"))?;
+    let updater = app
+        .updater_builder()
+        .endpoints(vec![url])
+        .map_err(|e| e.to_string())?
+        .version_comparator(|current, remote| remote.version > current)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(json!({
+            "installed": false,
+            "reason": "no_update",
+        }));
+    };
+
+    let version = update.version.clone();
+    update
+        .download_and_install(|_chunk_len, _content_len| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(json!({
+        "installed": true,
+        "version": version,
+        "relaunch_needed": true,
+    }))
 }
 
 #[tauri::command]
@@ -105,8 +163,8 @@ async fn sync_credentials_clear() -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn sync_pull() -> Result<Value, String> {
-    runtime_client::sync_pull().await
+async fn sync_pull(reset_attempts: Option<bool>) -> Result<Value, String> {
+    runtime_client::sync_pull(reset_attempts.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -216,13 +274,46 @@ async fn hardware_diagnose(device_id: String, status: String) -> Result<Value, S
     runtime_client::hardware_diagnose(device_id, status).await
 }
 
+#[tauri::command]
+async fn incidents_list(
+    exam_id: Option<String>,
+    status: Option<String>,
+) -> Result<Value, String> {
+    runtime_client::incidents_list(exam_id, status).await
+}
+
+#[tauri::command]
+async fn incidents_create(body: Value) -> Result<Value, String> {
+    runtime_client::incidents_create(body).await
+}
+
+#[tauri::command]
+async fn incidents_resolve(
+    incident_id: String,
+    resolution_notes: Option<String>,
+    resolved_by: Option<String>,
+) -> Result<Value, String> {
+    runtime_client::incidents_resolve(incident_id, resolution_notes, resolved_by).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     dotenvy::dotenv().ok();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unmaximize();
+                let _ = window.set_fullscreen(true);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            check_desktop_update,
+            silent_update_install,
             runtime_endpoints,
             runtime_health,
             runtime_status,
@@ -262,6 +353,9 @@ pub fn run() {
             hardware_list,
             hardware_register,
             hardware_diagnose,
+            incidents_list,
+            incidents_create,
+            incidents_resolve,
         ])
         .run(tauri::generate_context!())
         .expect("error while running centre manager");

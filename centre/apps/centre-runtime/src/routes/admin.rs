@@ -4,7 +4,9 @@ use centre_core::{AdminRuntimeOverview, PHASE_LABEL, SERVICE_NAME};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::ops::{attendance_camera_enabled, put_centre_setting_bool};
+use crate::ops::{
+    attendance_camera_enabled, exam_fullscreen_enabled, put_centre_setting_bool,
+};
 use crate::routes::health::check_database;
 use crate::routes::ops::OpsError;
 use crate::state::AppState;
@@ -51,18 +53,23 @@ pub async fn runtime_restart(
 #[derive(Debug, Deserialize)]
 pub struct CentreSettingsBody {
     pub attendance_camera_enabled: Option<bool>,
+    pub exam_fullscreen_enabled: Option<bool>,
 }
 
 pub async fn centre_settings_get(
     _auth: AdminAuth,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, OpsError> {
-    let enabled = attendance_camera_enabled(&state.pool)
+    let camera = attendance_camera_enabled(&state.pool)
+        .await
+        .map_err(OpsError::from)?;
+    let fullscreen = exam_fullscreen_enabled(&state.pool)
         .await
         .map_err(OpsError::from)?;
     Ok(Json(json!({
         "data": {
-            "attendance_camera_enabled": enabled,
+            "attendance_camera_enabled": camera,
+            "exam_fullscreen_enabled": fullscreen,
         }
     })))
 }
@@ -72,19 +79,33 @@ pub async fn centre_settings_put(
     State(state): State<AppState>,
     Json(body): Json<CentreSettingsBody>,
 ) -> Result<Json<Value>, OpsError> {
-    let Some(enabled) = body.attendance_camera_enabled else {
+    if body.attendance_camera_enabled.is_none() && body.exam_fullscreen_enabled.is_none() {
         return Err(OpsError::msg(
             StatusCode::BAD_REQUEST,
             "settings_required",
-            "attendance_camera_enabled is required.",
+            "Provide attendance_camera_enabled and/or exam_fullscreen_enabled.",
         ));
-    };
-    put_centre_setting_bool(&state.pool, "attendance_camera_enabled", enabled)
+    }
+    if let Some(enabled) = body.attendance_camera_enabled {
+        put_centre_setting_bool(&state.pool, "attendance_camera_enabled", enabled)
+            .await
+            .map_err(OpsError::from)?;
+    }
+    if let Some(enabled) = body.exam_fullscreen_enabled {
+        put_centre_setting_bool(&state.pool, "exam_fullscreen_enabled", enabled)
+            .await
+            .map_err(OpsError::from)?;
+    }
+    let camera = attendance_camera_enabled(&state.pool)
+        .await
+        .map_err(OpsError::from)?;
+    let fullscreen = exam_fullscreen_enabled(&state.pool)
         .await
         .map_err(OpsError::from)?;
     Ok(Json(json!({
         "data": {
-            "attendance_camera_enabled": enabled,
+            "attendance_camera_enabled": camera,
+            "exam_fullscreen_enabled": fullscreen,
         }
     })))
 }

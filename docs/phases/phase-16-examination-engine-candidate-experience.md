@@ -2,7 +2,7 @@
 
 **Stage D – CANDIDATE DESKTOP CLIENT**
 
-> Status: `pending`
+> Status: `done` (V1 engine + mark-for-review; see [phase-16-notes.md](./phase-16-notes.md))
 
 ---
 

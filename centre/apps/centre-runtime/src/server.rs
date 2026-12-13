@@ -36,7 +36,7 @@ pub async fn run_with_config(config: RuntimeConfig, process_mode: &str) -> Resul
 
     // Mark schema phase for operators inspecting schema_meta.
     let _ = sqlx::query(
-        "INSERT INTO schema_meta (key, value) VALUES ('phase', '13-ops') \
+        "INSERT INTO schema_meta (key, value) VALUES ('phase', '17-monitoring') \
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
     )
     .execute(&pool)

@@ -3,7 +3,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Archive,
+  BarChart3,
+  BookOpen,
   CalendarDays,
+  Camera,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -11,23 +14,27 @@ import {
   CloudDownload,
   CloudUpload,
   Copy,
-  Info,
+  HardDrive,
   KeyRound,
   LayoutDashboard,
-  MapPin,
+  Maximize2,
   Monitor,
   EllipsisVertical,
+  PenLine,
   RotateCcw,
-  ScrollText,
   Search,
   Server,
   Settings,
   ShieldAlert,
+  TriangleAlert,
+  Users,
   Wifi,
+  X,
 } from "@lucide/vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
 import DownloadProgressModal from "./components/DownloadProgressModal.vue";
 import LinkCentrePanel from "./components/LinkCentrePanel.vue";
+import UpdateGate from "./components/UpdateGate.vue";
 
 type NavId =
   | "overview"
@@ -64,12 +71,6 @@ const nav: {
     blurb: "Download examinations, manage readiness, and run the candidate roster.",
   },
   {
-    id: "workstations",
-    label: "Candidate PCs",
-    icon: Monitor,
-    blurb: "Which candidate computers are online right now?",
-  },
-  {
     id: "hardware",
     label: "Settings",
     icon: Settings,
@@ -77,10 +78,9 @@ const nav: {
   },
   {
     id: "logs",
-    label: "Activity log",
-    icon: ScrollText,
-    soon: true,
-    blurb: "Coming later.",
+    label: "Reports",
+    icon: BarChart3,
+    blurb: "Attendance, candidate PCs, incidents, and sync history for this centre.",
   },
   {
     id: "backup",
@@ -130,8 +130,11 @@ const downloadProgressFailed = ref(false);
 let downloadProgressTimer: ReturnType<typeof setInterval> | null = null;
 const examRosters = ref<Record<string, Array<Record<string, unknown>>>>({});
 const selectedExamId = ref("");
-const examsTab = ref<"downloaded" | "tosend">("downloaded");
+const examsTab = ref<"downloaded" | "tosend" | "incidents">("downloaded");
 const rosterSearch = ref("");
+const pcsFilter = ref<"all" | "online" | "busy" | "offline">("all");
+const pcsExamFilter = ref("");
+const pcsSearch = ref("");
 const toSendSearch = ref("");
 const rosterPage = ref(1);
 const rosterPerPage = 20;
@@ -151,6 +154,9 @@ const syncStatus = ref<Record<string, unknown> | null>(null);
 const syncPackages = ref<Array<Record<string, unknown>>>([]);
 const syncOutbound = ref<Array<Record<string, unknown>>>([]);
 const syncHistory = ref<Array<Record<string, unknown>>>([]);
+const reportAttendance = ref<Array<Record<string, unknown>>>([]);
+const reportAttendanceToday = ref(0);
+const reportBusy = ref(false);
 const showLinkForm = ref(false);
 const linkBusy = ref(false);
 const linkNotice = ref("");
@@ -164,7 +170,23 @@ const opsOverview = ref<Record<string, unknown> | null>(null);
 const exams = ref<Array<Record<string, unknown>>>([]);
 const workstations = ref<Array<Record<string, unknown>>>([]);
 const hardware = ref<Array<Record<string, unknown>>>([]);
+const incidents = ref<Array<Record<string, unknown>>>([]);
+const incidentForm = ref({
+  category: "other",
+  description: "",
+  candidate_number: "",
+});
+const incidentCategories = [
+  { value: "workstation_disconnected", label: "Workstation disconnected" },
+  { value: "client_closed", label: "Client closed unexpectedly" },
+  { value: "camera_unavailable", label: "Camera unavailable" },
+  { value: "exam_interrupted", label: "Examination interrupted" },
+  { value: "assistance_requested", label: "Assistance requested" },
+  { value: "unauthorized_activity", label: "Unauthorized activity" },
+  { value: "other", label: "Other" },
+] as const;
 const attendanceCameraEnabled = ref(true);
+const examFullscreenEnabled = ref(true);
 const settingsBusy = ref(false);
 const settingsNotice = ref("");
 const opsBusy = ref(false);
@@ -283,24 +305,9 @@ const centreLocation = computed(() => {
     .filter(Boolean);
   return parts.length ? parts.join(", ") : null;
 });
-const centreType = computed(() => {
-  const c = cloudCentre.value;
-  if (!c) return null;
-  return String(c.type || c.centre_type || "").trim() || null;
-});
-const centreCapacity = computed(() => {
-  const raw = cloudCentre.value?.capacity;
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? n : null;
-});
-/** Always show the right centre panel (details when linked, setup when not). */
-const showCentreRail = computed(() => true);
 const centreLinked = computed(() => syncConfigured.value);
-const showLinkPanel = computed(
-  () =>
-    (!centreLinked.value || showLinkForm.value) &&
-    ["overview", "runtime", "exams"].includes(active.value),
-);
+/** Like Candidate: unlinked centres always see the login modal until linked. */
+const showLinkPanel = computed(() => !centreLinked.value || showLinkForm.value);
 const linkPanelTitle = computed(() =>
   centreLinked.value ? "Update Cloud login" : "Link this centre to Cloud",
 );
@@ -311,18 +318,63 @@ const linkPanelSubtitle = computed(() =>
 );
 const homeHeadline = computed(() => {
   if (!centreLinked.value) return "Link to Cloud to unlock exams";
-  if (centreReady.value) return "Centre is ready";
+  if (readinessAllRequiredOk.value) return "Centre is ready";
   return "Finish setup before exam day";
+});
+const homeGreeting = computed(() => {
+  const hour = new Date().getHours();
+  const part = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const who = String(cloudCentreLabel.value || localCentreName.value || "").trim();
+  return who ? `${part}, ${who}` : part;
 });
 const homeSupport = computed(() => {
   if (!centreLinked.value) {
-    return "Open Link to Cloud, paste the login, then download exams when Cloud is online.";
+    return "Paste the Cloud login to unlock exams, then download papers when Cloud is online.";
   }
-  if (centreReady.value) {
-    return "Exam service is up. Download papers — they are ready for candidates right away.";
+  if (readinessAllRequiredOk.value) {
+    return "Required readiness checks passed. Download papers — they are ready for candidates right away.";
   }
-  return "Confirm the exam service and centre network are running.";
+  return "Work through the readiness checks below before exam day.";
 });
+const homeGlanceMax = computed(() =>
+  Math.max(
+    1,
+    candidatesWritingCount.value,
+    onlinePcs.value,
+    completedTodayCount.value,
+    readyExamCount.value,
+    exams.value.length || packageCount.value,
+    openIncidentsCount.value,
+  ),
+);
+const homeActivityBars = computed(() => [
+  {
+    id: "exams",
+    label: "Exams",
+    value: exams.value.length || packageCount.value,
+    tone: "blue",
+  },
+  { id: "pcs", label: "PCs", value: onlinePcs.value, tone: "violet" },
+  { id: "ready", label: "Ready", value: readyExamCount.value, tone: "green" },
+  {
+    id: "incidents",
+    label: "Alerts",
+    value: openIncidentsCount.value,
+    tone: "orange",
+  },
+  {
+    id: "writing",
+    label: "Writing",
+    value: candidatesWritingCount.value,
+    tone: "sky",
+  },
+  {
+    id: "done",
+    label: "Done",
+    value: completedTodayCount.value,
+    tone: "indigo",
+  },
+]);
 const networkHeadline = computed(() =>
   runtimeOk.value ? "Exam service running" : "Exam service stopped",
 );
@@ -399,6 +451,12 @@ const selectedExamCandidates = computed(() =>
 );
 const selectedExamCandidateCount = computed(() => selectedExamCandidates.value.length);
 const selectedExamCandidateTotal = computed(() => selectedExamCandidatesAll.value.length);
+const downloadedCandidateTotal = computed(() =>
+  Object.values(examRosters.value).reduce((sum, rows) => sum + (rows?.length || 0), 0),
+);
+const liveOnSelectedExam = computed(
+  () => selectedExamCandidatesAll.value.filter((row) => isLiveAttempt(row)).length,
+);
 const rosterPageCount = computed(() =>
   Math.max(1, Math.ceil(selectedExamCandidateCount.value / rosterPerPage)),
 );
@@ -552,7 +610,15 @@ watch(selectedExamId, () => {
   rosterPage.value = 1;
   rosterSearch.value = "";
   candidateActionMenuKey.value = "";
+  if (examsTab.value === "incidents") {
+    loadIncidents({ quiet: true }).catch(() => {});
+  }
 });
+
+function incidentCategoryLabel(value: unknown) {
+  const raw = String(value || "");
+  return incidentCategories.find((c) => c.value === raw)?.label || raw || "Incident";
+}
 
 function candidateRowKey(person: Record<string, unknown>) {
   return `${selectedExamId.value}:${String(person.candidate_number || "")}`;
@@ -759,6 +825,8 @@ watch(examsTab, (tab) => {
   if (tab === "tosend") {
     toSendPage.value = 1;
     loadSync({ quiet: true }).catch(() => {});
+  } else if (tab === "incidents") {
+    loadIncidents({ quiet: true }).catch(() => {});
   } else {
     rosterPage.value = 1;
   }
@@ -776,6 +844,7 @@ const downloadOverrideMessage = computed(() => {
   const parts = [
     `${base} Download replaces the local set with whatever Cloud offers right now.`,
     "Examinations Cloud no longer offers will be removed from this centre.",
+    "Local candidate attempts and submissions for kept exams will be cleared so candidates can sit again.",
   ];
   if (inProgressExamCount.value > 0) {
     parts.push(
@@ -811,25 +880,232 @@ const deadOut = computed(
   () => Number((syncStatus.value?.engine as Record<string, unknown> | undefined)?.outbound_dead ?? 0),
 );
 
-const centreReady = computed(() => runtimeOk.value && dbOk.value);
 const onlinePcs = computed(
   () => Number(opsOverview.value?.online_workstations ?? workstations.value.filter((w) => w.status === "online").length),
+);
+const busyPcs = computed(
+  () => workstations.value.filter((w) => String(w.status || "") === "busy").length,
+);
+const offlinePcs = computed(
+  () =>
+    workstations.value.filter((w) => {
+      const s = String(w.status || "");
+      return s !== "online" && s !== "busy";
+    }).length,
+);
+const pcsHeadline = computed(() => {
+  if (!workstations.value.length) return "Waiting for candidate PCs";
+  if (onlinePcs.value > 0) {
+    return onlinePcs.value === 1
+      ? "1 candidate PC online"
+      : `${onlinePcs.value} candidate PCs online`;
+  }
+  if (busyPcs.value > 0) return "Candidate PCs in use";
+  return "No candidate PCs online";
+});
+const pcsSupport = computed(() => {
+  if (!runtimeOk.value) {
+    return "Start the exam service, then open Candidate Client on hall computers.";
+  }
+  if (!workstations.value.length) {
+    return "They appear here automatically when candidate software joins this centre.";
+  }
+  return "When a candidate signs in, this list shows their name and examination on that PC.";
+});
+function pcLiveExamId(pc: Record<string, unknown>): string {
+  return String(pc.current_package_id || pc.assigned_exam_id || "");
+}
+
+const settingsFocus = ref<"cloud" | "monitoring" | "devices">("cloud");
+const settingsHeadline = computed(() => {
+  if (!centreLinked.value) return "Link this centre to Cloud";
+  if (masterOnline.value) return "Centre linked to Cloud";
+  return "Cloud login saved — offline";
+});
+const settingsSupport = computed(() => {
+  if (!centreLinked.value) {
+    return "Paste the Cloud login to unlock examinations, then set how candidate PCs behave in the hall.";
+  }
+  if (!masterOnline.value) {
+    return "Credentials are saved. Cloud is offline — exams already on this centre still run.";
+  }
+  return "Cloud identity, exam monitoring, and devices for this venue.";
+});
+const settingsCloudLabel = computed(() => {
+  if (!centreLinked.value) return "Not linked";
+  return masterOnline.value ? "Online" : "Offline";
+});
+function hardwareKindLabel(kind: unknown): string {
+  switch (String(kind || "")) {
+    case "webcam":
+      return "Camera";
+    case "fingerprint":
+      return "Fingerprint reader";
+    case "smart_card":
+      return "Smart card reader";
+    case "qr_scanner":
+      return "QR scanner";
+    default:
+      return String(kind || "Device");
+  }
+}
+
+const reportsFocus = ref<"attendance" | "pcs" | "incidents" | "sync">("attendance");
+const reportsHeadline = computed(() => {
+  if (candidatesWritingCount.value > 0) {
+    return candidatesWritingCount.value === 1
+      ? "1 candidate writing now"
+      : `${candidatesWritingCount.value} candidates writing now`;
+  }
+  if (busyPcs.value > 0) {
+    return busyPcs.value === 1 ? "1 candidate PC signed in" : `${busyPcs.value} candidate PCs signed in`;
+  }
+  if (reportAttendanceToday.value > 0) {
+    return reportAttendanceToday.value === 1
+      ? "1 check-in today"
+      : `${reportAttendanceToday.value} check-ins today`;
+  }
+  if (openIncidentsCount.value > 0) {
+    return openIncidentsCount.value === 1
+      ? "1 open incident"
+      : `${openIncidentsCount.value} open incidents`;
+  }
+  if (onlinePcs.value > 0) return "Hall is quiet — PCs online";
+  return "No activity reported yet";
+});
+const reportsSupport = computed(() => {
+  if (!runtimeOk.value) {
+    return "Start the exam service to load attendance, candidate PCs, incidents, and sync history.";
+  }
+  return "Attendance, live candidate PCs, incidents, and sync for this venue.";
+});
+
+function openReportsPcs() {
+  void selectNav("logs", { reportsFocus: "pcs" });
+}
+const reportIncidents = computed(() =>
+  incidents.value.slice().sort((a, b) => {
+    const ao = String(a.status || "") === "open" ? 0 : 1;
+    const bo = String(b.status || "") === "open" ? 0 : 1;
+    if (ao !== bo) return ao - bo;
+    return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+  }),
+);
+const filteredWorkstations = computed(() => {
+  const needle = pcsSearch.value.trim().toLowerCase();
+  const examId = pcsExamFilter.value;
+  return workstations.value.filter((pc) => {
+    const status = String(pc.status || "");
+    if (pcsFilter.value === "online" && status !== "online") return false;
+    if (pcsFilter.value === "busy" && status !== "busy") return false;
+    if (pcsFilter.value === "offline" && (status === "online" || status === "busy")) return false;
+    const liveExam = pcLiveExamId(pc);
+    if (examId && liveExam !== examId) return false;
+    if (!needle) return true;
+    const hay = [
+      pc.display_name,
+      pc.device_id,
+      pc.ip,
+      pc.current_candidate_number,
+      pc.current_candidate_name,
+      liveExam,
+      examTitleFor(liveExam || null),
+      status,
+    ]
+      .map((v) => String(v || "").toLowerCase())
+      .join(" ");
+    return needle.split(/\s+/).filter(Boolean).every((part) => hay.includes(part));
+  });
+});
+const openIncidentsCount = computed(() => Number(opsOverview.value?.open_incidents ?? 0));
+const candidatesWritingCount = computed(() => Number(opsOverview.value?.candidates_writing ?? 0));
+const completedTodayCount = computed(() => Number(opsOverview.value?.completed_today ?? 0));
+const openIncidentsForExam = computed(() =>
+  incidents.value.filter((inc) => String(inc.status || "") === "open"),
 );
 const joinAddressSet = computed(() => studentIp.value !== "—" && String(studentIp.value).trim() !== "");
 const networkReachable = computed(
   () => paths.value?.cbt_lan?.reachable === true || joinAddressSet.value,
 );
-const hallConfigured = computed(
-  () => Boolean(localCentreName.value) || Boolean(discovery.value),
-);
 
 const readinessChecks = computed(() => [
-  { id: "link", label: "Linked to Cloud", ok: centreLinked.value },
-  { id: "service", label: "Exam service is running", ok: runtimeOk.value },
-  { id: "network", label: "Network is reachable", ok: networkReachable.value },
-  { id: "join", label: "Candidate join address set", ok: joinAddressSet.value },
-  { id: "hall", label: "Centre configuration is valid", ok: hallConfigured.value && dbOk.value },
+  {
+    id: "cloud",
+    label: !centreLinked.value
+      ? "Cloud login not configured"
+      : masterOnline.value
+        ? "Cloud connected"
+        : "Cloud offline",
+    detail: !centreLinked.value
+      ? "Paste the Cloud client ID and secret to unlock exams"
+      : masterOnline.value
+        ? "Login saved — download and send are available"
+        : "Login saved — local exams still run; sync when Cloud returns",
+    ok: centreLinked.value && masterOnline.value,
+    soft: centreLinked.value && !masterOnline.value,
+  },
+  {
+    id: "service",
+    label: "Exam service is running",
+    detail: runtimeOk.value ? `Uptime ${uptimeLabel.value}` : "Start the service from Server & network",
+    ok: runtimeOk.value,
+  },
+  {
+    id: "database",
+    label: "Centre database is healthy",
+    detail: dbOk.value ? "Local store is responding" : "Check the database connection",
+    ok: dbOk.value,
+  },
+  {
+    id: "network",
+    label: "Centre network is ready",
+    detail: networkReachable.value
+      ? "Candidate PCs can reach this centre"
+      : "Validate network settings before exam day",
+    ok: networkReachable.value,
+  },
+  {
+    id: "join",
+    label: "Candidate join address set",
+    detail: joinAddressSet.value ? String(studentIp.value) : "Set the LAN address candidates use to join",
+    ok: joinAddressSet.value,
+  },
+  {
+    id: "exams",
+    label: "Examinations downloaded",
+    detail:
+      readyExamCount.value > 0
+        ? `${readyExamCount.value} ready for candidates`
+        : exams.value.length
+          ? "Papers are local but not marked ready"
+          : "Download exams when Cloud is online",
+    ok: readyExamCount.value > 0 || exams.value.length > 0,
+  },
 ]);
+
+const readinessPassed = computed(() => readinessChecks.value.filter((c) => c.ok).length);
+const readinessRequiredPassed = computed(
+  () => readinessChecks.value.filter((c) => !c.soft && c.ok).length,
+);
+const readinessRequiredTotal = computed(
+  () => readinessChecks.value.filter((c) => !c.soft).length,
+);
+const readinessAllRequiredOk = computed(
+  () => readinessRequiredPassed.value === readinessRequiredTotal.value,
+);
+function resolveReadiness(id: string) {
+  if (id === "cloud" || id === "exams") {
+    if (!centreLinked.value) openCentreLink();
+    else if (id === "exams") openExamsOrLink();
+    else selectNav("hardware");
+    return;
+  }
+  if (id === "service" || id === "network" || id === "join") {
+    selectNav("runtime");
+    return;
+  }
+  if (id === "database") selectNav("runtime");
+}
 
 function openCentreLink() {
   showLinkForm.value = true;
@@ -844,13 +1120,6 @@ function openExamsOrLink() {
   }
   selectNav("exams");
 }
-
-const greeting = computed(() => {
-  const hour = new Date().getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
-});
 
 const copyNotice = ref("");
 
@@ -1128,12 +1397,13 @@ function requestDownload() {
     showDownloadOverrideConfirm.value = true;
     return;
   }
-  void runSyncPull();
+  void runSyncPull(false);
 }
 
 async function confirmDownloadOverride() {
   showDownloadOverrideConfirm.value = false;
-  await runSyncPull();
+  // Replace path: clear local attempt/submit evidence so candidates can re-login.
+  await runSyncPull(true);
 }
 
 function clearDownloadProgressTimer() {
@@ -1196,18 +1466,21 @@ function closeDownloadProgress() {
   downloadProgressFailed.value = false;
 }
 
-async function runSyncPull() {
+async function runSyncPull(resetAttempts = false) {
   syncBusy.value = true;
   error.value = "";
   beginDownloadProgress();
   try {
-    const result = await invoke<Record<string, unknown>>("sync_pull");
+    const result = await invoke<Record<string, unknown>>("sync_pull", {
+      resetAttempts,
+    });
     const packages =
       Number(result.packages_verified || 0) + Number(result.packages_ensured || 0);
     const offered = Number(result.packages_offered || 0);
     const removed = Number(result.packages_removed || 0);
     const kept = Number(result.packages_kept || 0);
     const roster = Number(result.roster_candidates || 0);
+    const attemptsReset = Number(result.attempts_reset_packages || 0);
     if (!result.master_reachable) {
       syncNotice.value =
         "Cannot reach Cloud right now. Check the internet connection and try again.";
@@ -1236,6 +1509,11 @@ async function runSyncPull() {
     if (removed > 0) {
       detailBits.push(
         `Removed ${removed} exam${removed === 1 ? "" : "s"} Cloud no longer offers.`,
+      );
+    }
+    if (attemptsReset > 0) {
+      detailBits.push(
+        `Cleared local attempts on ${attemptsReset} exam${attemptsReset === 1 ? "" : "s"} so candidates can sit again.`,
       );
     }
     if (offered === 0 && kept === 0) {
@@ -1314,6 +1592,76 @@ async function retryOutbound(eventId: string) {
   }
 }
 
+async function loadReports(opts?: { quiet?: boolean }) {
+  const quiet = opts?.quiet === true;
+  if (!quiet) reportBusy.value = true;
+  try {
+    const [att, hist, ov, ws, inc] = await Promise.all([
+      invoke<Record<string, unknown>>("attendance_list", { examId: null }),
+      invoke<Record<string, unknown>>("sync_history"),
+      invoke<Record<string, unknown>>("ops_overview"),
+      invoke<Record<string, unknown>>("workstations_list"),
+      invoke<Record<string, unknown>>("incidents_list", {
+        examId: null,
+        status: null,
+      }),
+    ]);
+    reportAttendance.value = (att.data as Array<Record<string, unknown>>) || [];
+    reportAttendanceToday.value = Number(att.today_count ?? 0);
+    syncHistory.value = (hist.data as Array<Record<string, unknown>>) || [];
+    opsOverview.value = ov;
+    workstations.value = (ws.data as Array<Record<string, unknown>>) || [];
+    incidents.value = (inc.data as Array<Record<string, unknown>>) || [];
+  } catch (e) {
+    if (!quiet) error.value = String(e);
+  } finally {
+    if (!quiet) reportBusy.value = false;
+  }
+}
+
+function downloadCsv(filename: string, headers: string[], rows: string[][]) {
+  const esc = (v: string) => {
+    if (/[",\n]/.test(v)) return `"${v.replace(/"/g, '""')}"`;
+    return v;
+  };
+  const lines = [headers.map(esc).join(",")].concat(
+    rows.map((r) => r.map((c) => esc(String(c ?? ""))).join(",")),
+  );
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportAttendanceCsv() {
+  downloadCsv(
+    "centre-attendance.csv",
+    ["candidate_number", "exam_id", "checked_in_at", "method"],
+    reportAttendance.value.map((r) => [
+      String(r.candidate_number ?? ""),
+      String(r.exam_id ?? ""),
+      String(r.checked_in_at ?? r.created_at ?? ""),
+      String(r.method ?? r.source ?? ""),
+    ]),
+  );
+}
+
+function exportSyncHistoryCsv() {
+  downloadCsv(
+    "centre-sync-history.csv",
+    ["at", "action", "detail", "ok"],
+    syncHistory.value.map((r) => [
+      String(r.at ?? r.created_at ?? ""),
+      String(r.action ?? r.kind ?? ""),
+      String(r.detail ?? r.message ?? ""),
+      String(r.ok ?? r.success ?? ""),
+    ]),
+  );
+}
+
 async function loadOps(opts?: { quiet?: boolean }) {
   const quiet = opts?.quiet === true;
   if (!quiet) opsBusy.value = true;
@@ -1329,6 +1677,9 @@ async function loadOps(opts?: { quiet?: boolean }) {
     workstations.value = (ws.data as Array<Record<string, unknown>>) || [];
     hardware.value = (hw.data as Array<Record<string, unknown>>) || [];
     await loadExamRosters(exams.value);
+    if (active.value === "exams" && examsTab.value === "incidents") {
+      await loadIncidents({ quiet: true }).catch(() => {});
+    }
     if (active.value === "hardware") {
       await loadCentreSettings({ quiet: true }).catch(() => {});
     }
@@ -1339,13 +1690,91 @@ async function loadOps(opts?: { quiet?: boolean }) {
   }
 }
 
+async function loadIncidents(opts?: { quiet?: boolean }) {
+  const quiet = opts?.quiet === true;
+  const examId = selectedExamId.value;
+  if (!examId) {
+    incidents.value = [];
+    return;
+  }
+  if (!quiet) opsBusy.value = true;
+  try {
+    const payload = await invoke<Record<string, unknown>>("incidents_list", {
+      examId,
+      status: null,
+    });
+    incidents.value = (payload.data as Array<Record<string, unknown>>) || [];
+  } catch (e) {
+    if (!quiet) error.value = String(e);
+  } finally {
+    if (!quiet) opsBusy.value = false;
+  }
+}
+
+async function logIncident() {
+  const examId = selectedExamId.value;
+  if (!examId) {
+    error.value = "Select an examination first.";
+    return;
+  }
+  const category = incidentForm.value.category.trim();
+  if (!category) {
+    error.value = "Choose an incident category.";
+    return;
+  }
+  opsBusy.value = true;
+  error.value = "";
+  try {
+    await invoke("incidents_create", {
+      body: {
+        exam_id: examId,
+        category,
+        description: incidentForm.value.description.trim() || null,
+        candidate_number: incidentForm.value.candidate_number.trim() || null,
+      },
+    });
+    incidentForm.value.description = "";
+    incidentForm.value.candidate_number = "";
+    opsNotice.value = "Incident logged.";
+    await Promise.all([loadIncidents({ quiet: true }), loadOps({ quiet: true })]);
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    opsBusy.value = false;
+  }
+}
+
+async function resolveIncident(incidentId: string) {
+  if (!incidentId) return;
+  opsBusy.value = true;
+  error.value = "";
+  try {
+    await invoke("incidents_resolve", {
+      incidentId,
+      resolutionNotes: null,
+      resolvedBy: null,
+    });
+    opsNotice.value = "Incident resolved.";
+    await Promise.all([loadIncidents({ quiet: true }), loadOps({ quiet: true })]);
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    opsBusy.value = false;
+  }
+}
+
 async function loadCentreSettings(opts?: { quiet?: boolean }) {
   const quiet = opts?.quiet === true;
   if (!quiet) settingsBusy.value = true;
   try {
     const payload = await invoke<Record<string, unknown>>("centre_settings_get");
     const data = (payload.data as Record<string, unknown>) || payload;
-    attendanceCameraEnabled.value = data.attendance_camera_enabled !== false;
+    // Explicit true only — avoids treating missing/odd payloads as "on" incorrectly.
+    attendanceCameraEnabled.value = data.attendance_camera_enabled === true;
+    examFullscreenEnabled.value =
+      data.exam_fullscreen_enabled == null
+        ? true
+        : data.exam_fullscreen_enabled === true;
   } catch (e) {
     if (!quiet) error.value = String(e);
   } finally {
@@ -1357,17 +1786,35 @@ async function saveCentreSettings() {
   settingsBusy.value = true;
   settingsNotice.value = "";
   error.value = "";
+  const camera = attendanceCameraEnabled.value === true;
+  const fullscreen = examFullscreenEnabled.value === true;
   try {
     const payload = await invoke<Record<string, unknown>>("centre_settings_put", {
       body: {
-        attendance_camera_enabled: attendanceCameraEnabled.value,
+        attendance_camera_enabled: camera,
+        exam_fullscreen_enabled: fullscreen,
       },
     });
     const data = (payload.data as Record<string, unknown>) || payload;
-    attendanceCameraEnabled.value = data.attendance_camera_enabled !== false;
-    settingsNotice.value = attendanceCameraEnabled.value
-      ? "Candidate webcam monitoring is on."
-      : "Candidate webcam monitoring is off.";
+    // Trust server response; only treat explicit true as on.
+    attendanceCameraEnabled.value = data.attendance_camera_enabled === true;
+    examFullscreenEnabled.value = data.exam_fullscreen_enabled === true;
+    if (attendanceCameraEnabled.value !== camera || examFullscreenEnabled.value !== fullscreen) {
+      error.value =
+        "Settings were saved, but the server returned different values. Click Reload and try again.";
+    }
+    const bits: string[] = [];
+    bits.push(
+      attendanceCameraEnabled.value
+        ? "Webcam monitoring on"
+        : "Webcam monitoring off",
+    );
+    bits.push(
+      examFullscreenEnabled.value
+        ? "Fullscreen exam on"
+        : "Fullscreen exam off",
+    );
+    settingsNotice.value = `Saved · ${bits.join(" · ")}. Candidates pick this up on the next exam start.`;
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -1382,28 +1829,15 @@ function connectOpsWs() {
     const wsUrl = base.replace(/^http/, "ws") + "/v1/ws/ops";
     opsWs = new WebSocket(wsUrl);
     opsWs.onmessage = () => {
-      if (["exams", "workstations", "hardware", "overview"].includes(active.value)) {
-        loadOps({ quiet: true }).catch(() => {});
+      if (["exams", "hardware", "overview", "logs"].includes(active.value)) {
+        if (active.value === "logs") loadReports({ quiet: true }).catch(() => {});
+        else loadOps({ quiet: true }).catch(() => {});
       }
     };
   } catch {
     /* polling via refresh covers offline WS */
   }
 }
-
-async function assignPc(workstationId: string, examId: string | null) {
-  opsBusy.value = true;
-  try {
-    await invoke("workstation_assign", { workstationId, examId });
-    opsNotice.value = "Candidate PC assignment saved.";
-    await loadOps();
-  } catch (e) {
-    error.value = String(e);
-  } finally {
-    opsBusy.value = false;
-  }
-}
-
 
 async function registerHardware() {
   opsBusy.value = true;
@@ -1660,9 +2094,12 @@ async function refresh(opts?: { silent?: boolean }) {
     }
     if (
       !linking &&
-      ["overview", "exams", "workstations", "hardware"].includes(active.value)
+      ["overview", "exams", "hardware"].includes(active.value)
     ) {
       await loadOps({ quiet: silent }).catch(() => {});
+    }
+    if (active.value === "logs") {
+      await loadReports({ quiet: true }).catch(() => {});
     }
   } finally {
     if (!silent) {
@@ -1671,7 +2108,14 @@ async function refresh(opts?: { silent?: boolean }) {
   }
 }
 
-async function selectNav(id: NavId) {
+async function selectNav(
+  id: NavId,
+  opts?: { reportsFocus?: "attendance" | "pcs" | "incidents" | "sync" },
+) {
+  if (id === "workstations") {
+    id = "logs";
+    opts = { ...opts, reportsFocus: opts?.reportsFocus ?? "pcs" };
+  }
   if (id === "exams" && !centreLinked.value) {
     openCentreLink();
     active.value = "overview";
@@ -1685,7 +2129,15 @@ async function selectNav(id: NavId) {
     await loadSync();
     await loadOps();
   }
-  if (["workstations", "hardware", "overview"].includes(id)) await loadOps();
+  if (["hardware", "overview"].includes(id)) await loadOps();
+  if (id === "hardware") {
+    settingsFocus.value = "cloud";
+    await loadCentreSettings({ quiet: true }).catch(() => {});
+  }
+  if (id === "logs") {
+    reportsFocus.value = opts?.reportsFocus ?? "attendance";
+    await loadReports();
+  }
   if (id === "overview") {
     await loadNetwork().catch(() => {});
     await loadSync().catch(() => {});
@@ -1723,23 +2175,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="shell" :class="{ 'has-rail': showCentreRail }">
+  <div class="shell">
+    <UpdateGate />
     <aside class="side">
       <div class="brand">
         <span class="mark">CBT</span>
         <div>
           <strong>Centre Manager</strong>
           <p>Exam centre control</p>
-        </div>
-      </div>
-
-      <div class="runtime-chip centre-status-chip">
-        <span class="pulse" :class="runtimeOk ? 'on' : 'off'" aria-hidden="true" />
-        <div class="centre-status-copy">
-          <strong>{{ cloudCentreLabel || "This centre" }}</strong>
-          <span class="label">
-            Exam server {{ runtimeOk ? "running" : "not running" }}
-          </span>
         </div>
       </div>
 
@@ -1766,20 +2209,38 @@ onUnmounted(() => {
         </button>
       </nav>
 
-      <p class="side-note">
-        <Info :size="14" aria-hidden="true" />
-        <span>You can close this window anytime. The exam service keeps running in the background.</span>
-      </p>
+      <div class="side-ready" :class="readinessAllRequiredOk ? 'is-ok' : 'is-warn'">
+        <div class="side-ready-icon" aria-hidden="true">
+          <Monitor :size="16" stroke-width="2.2" />
+        </div>
+        <div class="side-ready-copy">
+          <strong>{{ readinessAllRequiredOk ? "Centre ready" : "Setup needed" }}</strong>
+          <span>
+            {{
+              readinessAllRequiredOk
+                ? "Critical systems look operational."
+                : `${readinessRequiredPassed}/${readinessRequiredTotal} required checks passed.`
+            }}
+          </span>
+        </div>
+        <CheckCircle2
+          v-if="readinessAllRequiredOk"
+          class="side-ready-badge"
+          :size="16"
+          aria-hidden="true"
+        />
+      </div>
     </aside>
 
     <main class="main">
-      <header class="top" :class="{ 'top-home': active === 'overview' }">
+      <header class="top">
         <div
           v-if="
             active !== 'overview' &&
             active !== 'runtime' &&
             active !== 'exams' &&
-            active !== 'workstations'
+            active !== 'hardware' &&
+            active !== 'logs'
           "
         >
           <h1>{{ activeNav.label }}</h1>
@@ -1794,206 +2255,375 @@ onUnmounted(() => {
       </p>
 
       <!-- HOME -->
-      <section v-if="active === 'overview'" class="stack home-page">
-        <header class="page-intro">
-          <p class="greeting">{{ greeting }}</p>
-          <h1>{{ homeHeadline }}</h1>
-          <p class="lede">{{ homeSupport }}</p>
-        </header>
-
-        <div class="status-strip" :class="centreReady && centreLinked ? 'is-ok' : 'is-warn'">
-          <div class="status-strip-main">
-            <CheckCircle2 v-if="centreReady && centreLinked" :size="20" aria-hidden="true" />
-            <ShieldAlert v-else :size="20" aria-hidden="true" />
-            <div>
-              <strong>{{ homeHeadline }}</strong>
-              <span>{{ uptimeLabel !== "—" && runtimeOk ? `Uptime ${uptimeLabel}` : "Status updates automatically" }}</span>
+      <section v-if="active === 'overview'" class="home-dash">
+        <header class="home-hero">
+          <div class="home-hero-copy">
+            <p class="home-greeting">{{ homeGreeting }}</p>
+            <h1>
+              {{ homeHeadline }}
+              <CheckCircle2
+                v-if="readinessAllRequiredOk"
+                class="home-hero-check"
+                :size="28"
+                aria-hidden="true"
+              />
+            </h1>
+            <p class="home-hero-lede">{{ homeSupport }}</p>
+            <div class="home-hero-actions">
+              <button
+                v-if="!centreLinked"
+                type="button"
+                class="btn btn-primary"
+                @click="openCentreLink"
+              >
+                <KeyRound :size="15" aria-hidden="true" />
+                Configure login
+              </button>
+              <div class="home-hero-join" :class="{ 'is-ready': joinAddressSet }">
+                <div class="home-hero-join-copy">
+                  <span>Hall join address</span>
+                  <strong class="mono">{{ studentIp || "Not set" }}</strong>
+                </div>
+                <button
+                  type="button"
+                  class="btn"
+                  title="Copy join address"
+                  :disabled="!joinAddressSet"
+                  @click="copyJoinAddress"
+                >
+                  <Copy :size="15" aria-hidden="true" />
+                  {{ copyNotice || "Copy" }}
+                </button>
+              </div>
             </div>
           </div>
-          <div class="status-strip-actions">
-            <button
-              v-if="!centreLinked"
-              type="button"
-              class="btn btn-primary"
-              @click="openCentreLink"
-            >
-              <KeyRound :size="15" aria-hidden="true" />
-              Configure login
-            </button>
-            <button
-              v-else
-              type="button"
-              class="btn btn-primary"
-              @click="openExamsOrLink"
-            >
-              <CloudDownload :size="15" aria-hidden="true" />
-              Get exams
-            </button>
-            <button type="button" class="btn" @click="selectNav('runtime')">
-              <Wifi :size="15" aria-hidden="true" />
-              Network
-            </button>
+          <div class="home-hero-art" aria-hidden="true">
+            <img
+              class="home-hero-img"
+              src="/illustrations/overview-hero-ready.png"
+              alt=""
+              width="420"
+              height="236"
+            />
           </div>
-        </div>
+        </header>
 
-        <div class="metric-row">
-          <div class="metric">
-            <span>Join address</span>
-            <strong class="mono">{{ studentIp }}</strong>
-            <button
-              type="button"
-              class="icon-btn"
-              title="Copy join address"
-              :disabled="!joinAddressSet"
-              @click="copyJoinAddress"
-            >
-              <Copy :size="14" aria-hidden="true" />
-            </button>
-            <em v-if="copyNotice">{{ copyNotice }}</em>
-          </div>
-          <div class="metric">
-            <span>Examinations</span>
+        <div class="home-metrics">
+          <button type="button" class="home-metric tone-blue" @click="selectNav('exams')">
+            <span class="home-metric-icon"><BookOpen :size="16" /></span>
             <strong>{{ exams.length || packageCount }}</strong>
-          </div>
-          <div class="metric">
-            <span>PCs online</span>
+            <span>Exams</span>
+          </button>
+          <button type="button" class="home-metric tone-violet" @click="openReportsPcs()">
+            <span class="home-metric-icon"><Monitor :size="16" /></span>
             <strong>{{ onlinePcs }}</strong>
-          </div>
-          <div class="metric">
-            <span>Ready now</span>
+            <span>Online</span>
+          </button>
+          <button type="button" class="home-metric tone-green" @click="selectNav('exams')">
+            <span class="home-metric-icon"><CheckCircle2 :size="16" /></span>
             <strong>{{ readyExamCount }}</strong>
-          </div>
+            <span>Ready</span>
+          </button>
+          <button
+            type="button"
+            class="home-metric tone-orange"
+            @click="selectNav('logs')"
+          >
+            <span class="home-metric-icon"><TriangleAlert :size="16" /></span>
+            <strong>{{ openIncidentsCount }}</strong>
+            <span>Incidents</span>
+          </button>
+          <button type="button" class="home-metric tone-sky" @click="openReportsPcs()">
+            <span class="home-metric-icon"><PenLine :size="16" /></span>
+            <strong>{{ candidatesWritingCount }}</strong>
+            <span>Writing</span>
+          </button>
+          <button type="button" class="home-metric tone-indigo" @click="selectNav('logs')">
+            <span class="home-metric-icon"><Check :size="16" stroke-width="2.6" /></span>
+            <strong>{{ completedTodayCount }}</strong>
+            <span>Completed</span>
+          </button>
         </div>
 
-        <section class="block">
-          <h2>Readiness</h2>
-          <ul class="check-list">
-            <li v-for="item in readinessChecks" :key="item.id" :class="{ ok: item.ok }">
-              <span class="check-mark" aria-hidden="true">
-                <Check v-if="item.ok" :size="12" />
+        <div class="home-grid">
+          <section class="home-panel compact">
+            <div class="home-panel-head">
+              <h2>Readiness checks</h2>
+              <span class="pill" :class="readinessAllRequiredOk ? 'pill-ok' : 'pill-warn'">
+                {{ readinessPassed }}/{{ readinessChecks.length }} passed
               </span>
-              {{ item.label }}
-            </li>
-          </ul>
-        </section>
+            </div>
+            <ul class="home-status-list">
+              <li
+                v-for="item in readinessChecks"
+                :key="item.id"
+                class="home-status-row"
+                :class="{ clickable: true }"
+                role="button"
+                tabindex="0"
+                :title="item.detail"
+                @click="resolveReadiness(item.id)"
+                @keydown.enter.prevent="resolveReadiness(item.id)"
+                @keydown.space.prevent="resolveReadiness(item.id)"
+              >
+                <span>{{ item.label }}</span>
+                <em
+                  :class="item.ok ? 'ok' : item.soft ? 'warn' : 'bad'"
+                >
+                  {{ item.ok ? "Healthy" : item.soft ? "Offline" : "Fix" }}
+                </em>
+              </li>
+            </ul>
+          </section>
+
+          <section class="home-panel">
+            <div class="home-panel-head">
+              <h2>Today's activity</h2>
+              <span class="home-panel-meta">Hall pulse</span>
+            </div>
+            <div class="home-bars" role="img" :aria-label="`Activity chart, max ${homeGlanceMax}`">
+              <div
+                v-for="bar in homeActivityBars"
+                :key="bar.id"
+                class="home-bar"
+              >
+                <div class="home-bar-track">
+                  <i
+                    :class="bar.tone"
+                    :style="{ height: `${Math.max(8, (bar.value / homeGlanceMax) * 100)}%` }"
+                  />
+                </div>
+                <strong>{{ bar.value }}</strong>
+                <span>{{ bar.label }}</span>
+              </div>
+            </div>
+
+            <div class="home-panel-head home-panel-subhead">
+              <h3>Quick actions</h3>
+            </div>
+            <div class="home-quick">
+              <button type="button" @click="requestDownload">
+                <CloudDownload :size="18" aria-hidden="true" />
+                <span>Get exams</span>
+              </button>
+              <button type="button" @click="selectNav('exams')">
+                <BookOpen :size="18" aria-hidden="true" />
+                <span>Exams</span>
+              </button>
+              <button type="button" @click="selectNav('runtime')">
+                <Wifi :size="18" aria-hidden="true" />
+                <span>Network</span>
+              </button>
+              <button type="button" @click="openReportsPcs()">
+                <Monitor :size="18" aria-hidden="true" />
+                <span>PCs</span>
+              </button>
+            </div>
+          </section>
+
+        </div>
       </section>
 
       <!-- SERVER & NETWORK -->
-      <section v-else-if="active === 'runtime'" class="stack network-page">
-        <header class="page-intro">
-          <h1>{{ networkHeadline }}</h1>
-          <p class="lede">{{ networkSupport }}</p>
-        </header>
-
-        <div class="status-strip" :class="runtimeOk ? 'is-ok' : 'is-warn'">
-          <div class="status-strip-main">
-            <CheckCircle2 v-if="runtimeOk" :size="20" aria-hidden="true" />
-            <ShieldAlert v-else :size="20" aria-hidden="true" />
-            <div>
-              <strong>{{ networkHeadline }}</strong>
-              <span>
-                {{
-                  runtimeOk
-                    ? "Closing Manager will not stop the exam service."
-                    : "Start the exam service before candidates arrive."
-                }}
-              </span>
-              <em v-if="restartNotice">{{ restartNotice }}</em>
+      <section v-else-if="active === 'runtime'" class="network-dash">
+        <header class="home-hero network-hero">
+          <div class="home-hero-copy">
+            <p class="home-greeting">Server & network</p>
+            <h1>
+              {{ networkHeadline }}
+              <CheckCircle2
+                v-if="runtimeOk"
+                class="home-hero-check"
+                :size="28"
+                aria-hidden="true"
+              />
+            </h1>
+            <p class="home-hero-lede">{{ networkSupport }}</p>
+            <p v-if="restartNotice" class="inline-ok">{{ restartNotice }}</p>
+            <div class="home-hero-actions">
+              <button
+                v-if="!runtimeOk"
+                type="button"
+                class="btn btn-primary"
+                :disabled="restartBusy"
+                @click="startRuntime"
+              >
+                <RotateCcw :size="15" :class="{ spin: restartBusy }" aria-hidden="true" />
+                {{ restartBusy ? "Starting…" : "Start service" }}
+              </button>
+              <button
+                v-else
+                type="button"
+                class="btn"
+                :disabled="restartBusy"
+                @click="requestRestartRuntime"
+              >
+                <RotateCcw :size="15" :class="{ spin: restartBusy }" aria-hidden="true" />
+                {{ restartBusy ? "Restarting…" : "Restart" }}
+              </button>
             </div>
           </div>
-          <div class="status-strip-actions">
-            <button
-              v-if="!runtimeOk"
-              type="button"
-              class="btn btn-primary"
-              :disabled="restartBusy"
-              @click="startRuntime"
-            >
-              <RotateCcw :size="15" :class="{ spin: restartBusy }" aria-hidden="true" />
-              {{ restartBusy ? "Starting…" : "Start" }}
-            </button>
-            <button
-              v-else
-              type="button"
-              class="btn"
-              :disabled="restartBusy"
-              @click="requestRestartRuntime"
-            >
-              <RotateCcw :size="15" :class="{ spin: restartBusy }" aria-hidden="true" />
-              {{ restartBusy ? "Restarting…" : "Restart" }}
-            </button>
+          <div class="home-hero-art" aria-hidden="true">
+            <div class="network-hero-stage">
+              <Server :size="42" stroke-width="1.7" />
+              <span class="home-hero-stage-check" :class="{ off: !runtimeOk }">
+                <Check v-if="runtimeOk" :size="16" stroke-width="3" />
+                <X v-else :size="14" stroke-width="3" />
+              </span>
+            </div>
           </div>
-        </div>
+        </header>
 
-        <section class="block join-block">
-          <div class="block-head">
-            <h2>How candidates join</h2>
-            <span class="pill" :class="discovery ? 'pill-ok' : 'pill-bad'">
-              {{ discovery ? "Ready" : "Not ready" }}
+        <div class="home-metrics network-metrics">
+          <div class="home-metric" :class="runtimeOk ? 'tone-green' : 'tone-orange'">
+            <span class="home-metric-icon">
+              <Server :size="16" />
             </span>
+            <strong>{{ runtimeOk ? "Up" : "Down" }}</strong>
+            <span>Service</span>
           </div>
-          <template v-if="discovery">
-            <dl class="detail-list join-facts">
-              <div>
-                <dt>Centre name</dt>
-                <dd>{{ joinHallName }}</dd>
-              </div>
-              <div class="join-copy-row">
-                <dt>Browser URL</dt>
-                <dd class="mono select-all">{{ joinManualUrl || "—" }}</dd>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  title="Copy browser URL"
-                  :disabled="!joinManualUrl"
-                  @click="copyJoinUrl"
-                >
-                  <Copy :size="14" aria-hidden="true" />
-                </button>
-              </div>
-              <div class="join-copy-row">
-                <dt>Safety code</dt>
-                <dd class="mono select-all">{{ joinSafetyCode || "—" }}</dd>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  title="Copy safety code"
-                  :disabled="!joinSafetyCode"
-                  @click="copySafetyCode"
-                >
-                  <Copy :size="14" aria-hidden="true" />
-                </button>
-              </div>
-            </dl>
-            <p v-if="copyNotice" class="inline-ok">{{ copyNotice }}</p>
-            <p class="block-note">Compare this safety code with candidate screens before the exam.</p>
-          </template>
-          <p v-else class="block-note">
-            {{
-              runtimeOk
-                ? "Waiting for join details from the exam service…"
-                : "Press Start above to launch the exam service and get the join URL."
-            }}
-          </p>
-        </section>
-
-        <div class="metric-row network-paths">
-          <div class="metric">
-            <span>Cloud path</span>
+          <div class="home-metric tone-blue">
+            <span class="home-metric-icon">
+              <RotateCcw :size="16" />
+            </span>
+            <strong>{{ runtimeOk ? uptimeLabel : "—" }}</strong>
+            <span>Uptime</span>
+          </div>
+          <div class="home-metric tone-sky">
+            <span class="home-metric-icon">
+              <CloudDownload :size="16" />
+            </span>
             <strong class="mono">{{ internetIp }}</strong>
-            <em class="path-hint">{{ paths?.internet?.interface || "checking…" }}</em>
+            <span>Cloud</span>
           </div>
-          <div class="metric">
-            <span>Centre path</span>
+          <div class="home-metric tone-violet">
+            <span class="home-metric-icon">
+              <Wifi :size="16" />
+            </span>
             <strong class="mono">{{ studentIp }}</strong>
-            <em class="path-hint">{{ paths?.cbt_lan?.interface || "checking…" }}</em>
+            <span>Centre</span>
           </div>
         </div>
 
-        <section class="block ict-drawer">
-          <button type="button" class="raw-toggle" @click="showIctTools = !showIctTools">
-            {{ showIctTools ? "Hide ICT tools" : "For ICT: network & firewall" }}
-          </button>
+        <div class="home-grid network-grid">
+          <section class="home-panel">
+            <div class="home-panel-head">
+              <h2>How candidates join</h2>
+              <span class="pill" :class="discovery ? 'pill-ok' : 'pill-bad'">
+                {{ discovery ? "Ready" : "Not ready" }}
+              </span>
+            </div>
+            <template v-if="discovery">
+              <ul class="home-status-list network-join-list">
+                <li>
+                  <span>Centre name</span>
+                  <em class="ok plain">{{ joinHallName }}</em>
+                </li>
+                <li class="network-join-copy">
+                  <div>
+                    <span>Browser URL</span>
+                    <strong class="mono select-all">{{ joinManualUrl || "—" }}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn"
+                    title="Copy browser URL"
+                    :disabled="!joinManualUrl"
+                    @click="copyJoinUrl"
+                  >
+                    <Copy :size="14" aria-hidden="true" />
+                    Copy
+                  </button>
+                </li>
+                <li class="network-join-copy">
+                  <div>
+                    <span>Safety code</span>
+                    <strong class="mono select-all">{{ joinSafetyCode || "—" }}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn"
+                    title="Copy safety code"
+                    :disabled="!joinSafetyCode"
+                    @click="copySafetyCode"
+                  >
+                    <Copy :size="14" aria-hidden="true" />
+                    Copy
+                  </button>
+                </li>
+              </ul>
+              <p class="network-note">
+                Compare this safety code with candidate screens before the exam.
+              </p>
+            </template>
+            <p v-else class="network-note">
+              {{
+                runtimeOk
+                  ? "Waiting for join details from the exam service…"
+                  : "Start the exam service to get the join URL."
+              }}
+            </p>
+          </section>
+
+          <section class="home-panel">
+            <div class="home-panel-head">
+              <h2>Network paths</h2>
+            </div>
+            <ul class="home-status-list">
+              <li>
+                <span>Cloud interface</span>
+                <em :class="paths?.internet?.interface ? 'ok' : 'warn'">
+                  {{ paths?.internet?.interface || "Checking…" }}
+                </em>
+              </li>
+              <li>
+                <span>Centre interface</span>
+                <em :class="paths?.cbt_lan?.interface ? 'ok' : 'warn'">
+                  {{ paths?.cbt_lan?.interface || "Checking…" }}
+                </em>
+              </li>
+              <li>
+                <span>Discovery</span>
+                <em :class="discovery ? 'ok' : 'bad'">
+                  {{ discovery ? "Broadcasting" : "Off" }}
+                </em>
+              </li>
+              <li>
+                <span>Run mode</span>
+                <em class="ok plain">{{ processMode }}</em>
+              </li>
+            </ul>
+            <div class="home-panel-head home-panel-subhead">
+              <h3>Quick actions</h3>
+            </div>
+            <div class="home-quick">
+              <button type="button" :disabled="networkBusy" @click="loadNetwork">
+                <Wifi :size="18" aria-hidden="true" />
+                <span>{{ networkBusy ? "Scanning…" : "Scan" }}</span>
+              </button>
+              <button type="button" @click="showIctTools = !showIctTools">
+                <Settings :size="18" aria-hidden="true" />
+                <span>{{ showIctTools ? "Hide ICT" : "ICT tools" }}</span>
+              </button>
+              <button type="button" @click="selectNav('overview')">
+                <LayoutDashboard :size="18" aria-hidden="true" />
+                <span>Overview</span>
+              </button>
+              <button type="button" @click="openReportsPcs()">
+                <Monitor :size="18" aria-hidden="true" />
+                <span>PCs</span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <section class="home-panel network-ict">
+          <div class="home-panel-head">
+            <h2>For ICT: network & firewall</h2>
+            <button type="button" class="btn btn-quiet" @click="showIctTools = !showIctTools">
+              {{ showIctTools ? "Hide" : "Show" }}
+            </button>
+          </div>
           <div v-if="showIctTools" class="advanced-block ict-tools">
             <div class="ict-section">
               <div class="ict-section-head">
@@ -2150,21 +2780,32 @@ onUnmounted(() => {
       </section>
 
       <!-- EXAMS — one Download, then candidates already on this computer -->
-      <section v-else-if="active === 'exams'" class="stack exams-page">
-        <header class="page-intro exams-intro">
-          <div class="exams-intro-row">
-            <div class="exams-intro-copy">
-              <h1>{{ examsHeadline }}</h1>
-              <p class="lede">{{ examsSupport }}</p>
-            </div>
-            <div class="exams-download-actions">
+      <section v-else-if="active === 'exams'" class="exams-dash exams-page">
+        <header class="home-hero exams-hero">
+          <div class="home-hero-copy">
+            <p class="home-greeting">Examinations</p>
+            <h1>
+              {{ examsHeadline }}
+              <CheckCircle2
+                v-if="readyExamCount > 0 && masterOnline"
+                class="home-hero-check"
+                :size="28"
+                aria-hidden="true"
+              />
+            </h1>
+            <p class="home-hero-lede">{{ examsSupport }}</p>
+            <p v-if="syncNotice" class="inline-ok">{{ syncNotice }}</p>
+            <p v-if="cloudIdentityUnconfirmed" class="inline-warn">
+              Could not confirm which centre this is — check Cloud login.
+            </p>
+            <div class="home-hero-actions exams-hero-actions">
               <button
                 type="button"
-                class="btn btn-primary btn-download"
+                class="btn btn-primary"
                 :disabled="syncBusy || !masterOnline"
                 @click="requestDownload"
               >
-                <CloudDownload :size="16" aria-hidden="true" />
+                <CloudDownload :size="15" aria-hidden="true" />
                 {{ syncBusy ? "Downloading…" : "Download exams" }}
               </button>
               <button
@@ -2181,55 +2822,114 @@ onUnmounted(() => {
               </button>
             </div>
           </div>
-        </header>
-        <p v-if="syncNotice" class="inline-ok">{{ syncNotice }}</p>
-        <p v-if="cloudIdentityUnconfirmed" class="inline-warn">
-          Could not confirm which centre this is — check the Cloud login in the right panel.
-        </p>
-        <section class="block">
-          <div class="exams-tabs" role="tablist" aria-label="Candidate lists">
-            <button
-              type="button"
-              role="tab"
-              class="exams-tab"
-              :class="{ active: examsTab === 'downloaded' }"
-              :aria-selected="examsTab === 'downloaded'"
-              @click="examsTab = 'downloaded'"
-            >
-              Downloaded
-              <span class="exams-tab-count">({{ selectedExamCandidateTotal }})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="exams-tab"
-              :class="{ active: examsTab === 'tosend' }"
-              :aria-selected="examsTab === 'tosend'"
-              @click="examsTab = 'tosend'"
-            >
-              To send
-              <span class="exams-tab-count">({{ toSendTotal }})</span>
-            </button>
+          <div class="home-hero-art" aria-hidden="true">
+            <div class="network-hero-stage exams-hero-stage">
+              <BookOpen :size="42" stroke-width="1.7" />
+              <span
+                class="home-hero-stage-check"
+                :class="{ off: readyExamCount === 0 }"
+              >
+                <Check v-if="readyExamCount > 0" :size="16" stroke-width="3" />
+                <X v-else :size="14" stroke-width="3" />
+              </span>
+            </div>
           </div>
+        </header>
 
+        <div class="home-metrics exams-metrics">
+          <button
+            type="button"
+            class="home-metric tone-blue"
+            :class="{ 'is-active': examsTab === 'downloaded' }"
+            :aria-pressed="examsTab === 'downloaded'"
+            @click="examsTab = 'downloaded'"
+          >
+            <span class="home-metric-icon"><BookOpen :size="16" /></span>
+            <strong>{{ exams.length || packageCount }}</strong>
+            <span>Exams</span>
+          </button>
+          <button
+            type="button"
+            class="home-metric tone-violet"
+            :class="{ 'is-active': examsTab === 'downloaded' }"
+            :aria-pressed="examsTab === 'downloaded'"
+            @click="examsTab = 'downloaded'"
+          >
+            <span class="home-metric-icon"><Users :size="16" /></span>
+            <strong>{{ downloadedCandidateTotal }}</strong>
+            <span>Candidates</span>
+          </button>
+          <button
+            type="button"
+            class="home-metric"
+            :class="[
+              toSendTotal ? 'tone-orange' : 'tone-sky',
+              { 'is-active': examsTab === 'tosend' },
+            ]"
+            :aria-pressed="examsTab === 'tosend'"
+            @click="examsTab = 'tosend'"
+          >
+            <span class="home-metric-icon"><CloudUpload :size="16" /></span>
+            <strong>{{ toSendTotal }}</strong>
+            <span>To send</span>
+          </button>
+          <button
+            type="button"
+            class="home-metric"
+            :class="[
+              openIncidentsCount ? 'tone-orange' : 'tone-green',
+              { 'is-active': examsTab === 'incidents' },
+            ]"
+            :aria-pressed="examsTab === 'incidents'"
+            @click="examsTab = 'incidents'"
+          >
+            <span class="home-metric-icon"><TriangleAlert :size="16" /></span>
+            <strong>{{ openIncidentsCount }}</strong>
+            <span>Incidents</span>
+          </button>
+        </div>
+
+        <section class="home-panel exams-roster-panel" aria-live="polite">
           <template v-if="examsTab === 'downloaded'">
             <div class="block-head exams-roster-head">
-              <h2>
-                Downloaded candidates
-                <template v-if="exams.length">({{ selectedExamCandidateTotal }})</template>
-              </h2>
-              <label v-if="exams.length" class="exams-select-label">
-                <span class="sr-only">Exam</span>
-                <select v-model="selectedExamId" class="control exams-select">
-                  <option
-                    v-for="exam in exams"
-                    :key="String(exam.package_id)"
-                    :value="String(exam.package_id)"
-                  >
-                    {{ exam.title || "Examination" }}
-                  </option>
-                </select>
-              </label>
+              <div class="exams-roster-title">
+                <h2>
+                  <template v-if="selectedExam">{{ selectedExam.title || "Examination" }}</template>
+                  <template v-else>Candidates</template>
+                  <template v-if="exams.length"> ({{ selectedExamCandidateTotal }})</template>
+                  <span v-if="liveOnSelectedExam" class="exams-live-count">
+                    · {{ liveOnSelectedExam }} live
+                  </span>
+                </h2>
+                <p v-if="selectedExam" class="exams-roster-meta">
+                  <template v-if="selectedExam.version">Version {{ selectedExam.version }} · </template>
+                  Ready for candidates
+                </p>
+              </div>
+              <div class="exams-roster-tools">
+                <label v-if="exams.length" class="exams-select-label">
+                  <span class="sr-only">Exam</span>
+                  <select v-model="selectedExamId" class="control exams-select">
+                    <option
+                      v-for="exam in exams"
+                      :key="String(exam.package_id)"
+                      :value="String(exam.package_id)"
+                    >
+                      {{ exam.title || "Examination" }}
+                    </option>
+                  </select>
+                </label>
+                <label v-if="selectedExam" class="exam-search">
+                  <Search :size="14" aria-hidden="true" />
+                  <span class="sr-only">Search candidates</span>
+                  <input
+                    v-model="rosterSearch"
+                    type="search"
+                    class="control"
+                    placeholder="Search name, number, programme, level…"
+                  />
+                </label>
+              </div>
             </div>
             <p v-if="opsNotice" class="inline-ok">{{ opsNotice }}</p>
             <article
@@ -2241,26 +2941,6 @@ onUnmounted(() => {
                 'is-closed': selectedExam.readiness === 'closed',
               }"
             >
-              <div class="exam-row-main">
-                <div>
-                  <h3>{{ selectedExam.title || "Examination" }}</h3>
-                  <p>
-                    <template v-if="selectedExam.version">Version {{ selectedExam.version }} · </template>
-                    Ready for candidates
-                  </p>
-                </div>
-                <label class="exam-search">
-                  <Search :size="14" aria-hidden="true" />
-                  <span class="sr-only">Search candidates</span>
-                  <input
-                    v-model="rosterSearch"
-                    type="search"
-                    class="control"
-                    placeholder="Search name, number, programme, level…"
-                  />
-                </label>
-              </div>
-
               <div v-if="selectedExamCandidates.length" class="exam-candidate-list">
                 <table class="exam-candidate-table exam-candidate-table-actions">
                   <thead>
@@ -2406,7 +3086,7 @@ onUnmounted(() => {
             </article>
           </template>
 
-          <template v-else>
+          <template v-else-if="examsTab === 'tosend'">
             <div class="block-head exams-roster-head">
               <h2>To send to Cloud ({{ toSendTotal }})</h2>
               <label class="exam-search">
@@ -2508,203 +3188,966 @@ onUnmounted(() => {
               </div>
             </article>
           </template>
+
+          <template v-else>
+            <div class="block-head exams-roster-head">
+              <h2>
+                Incidents
+                <template v-if="selectedExam">
+                  · {{ openIncidentsForExam.length }} open
+                </template>
+              </h2>
+              <label v-if="exams.length" class="exams-select-label">
+                <span class="sr-only">Exam</span>
+                <select v-model="selectedExamId" class="control exams-select">
+                  <option
+                    v-for="exam in exams"
+                    :key="String(exam.package_id)"
+                    :value="String(exam.package_id)"
+                  >
+                    {{ exam.title || "Examination" }}
+                  </option>
+                </select>
+              </label>
+            </div>
+            <p v-if="opsNotice" class="inline-ok">{{ opsNotice }}</p>
+
+            <article v-if="selectedExam" class="exam-row">
+              <form class="incident-form" @submit.prevent="logIncident">
+                <label>
+                  <span>Category</span>
+                  <select v-model="incidentForm.category" class="control" required>
+                    <option
+                      v-for="cat in incidentCategories"
+                      :key="cat.value"
+                      :value="cat.value"
+                    >
+                      {{ cat.label }}
+                    </option>
+                  </select>
+                </label>
+                <label>
+                  <span>Candidate number (optional)</span>
+                  <input
+                    v-model="incidentForm.candidate_number"
+                    type="text"
+                    class="control"
+                    placeholder="e.g. CBT/2026/001"
+                  />
+                </label>
+                <label class="incident-form-wide">
+                  <span>Description</span>
+                  <textarea
+                    v-model="incidentForm.description"
+                    class="control"
+                    rows="2"
+                    placeholder="What happened?"
+                  />
+                </label>
+                <div class="exam-row-actions">
+                  <button type="submit" class="btn btn-primary" :disabled="opsBusy">
+                    Log incident
+                  </button>
+                </div>
+              </form>
+
+              <div v-if="incidents.length" class="exam-candidate-list">
+                <table class="exam-candidate-table">
+                  <thead>
+                    <tr>
+                      <th>Category</th>
+                      <th>Candidate</th>
+                      <th>Status</th>
+                      <th>When</th>
+                      <th class="exam-actions-col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="inc in incidents" :key="String(inc.id)">
+                      <td>
+                        <div class="exam-candidate-id">
+                          <span class="exam-candidate-number">{{
+                            incidentCategoryLabel(inc.category)
+                          }}</span>
+                          <span v-if="inc.description" class="exam-candidate-name">{{
+                            inc.description
+                          }}</span>
+                        </div>
+                      </td>
+                      <td class="mono">{{ inc.candidate_number || "—" }}</td>
+                      <td>
+                        <span
+                          class="pill"
+                          :class="inc.status === 'open' ? 'pill-warn' : 'pill-ok'"
+                        >
+                          {{ inc.status === "open" ? "Open" : "Resolved" }}
+                        </span>
+                      </td>
+                      <td>{{ inc.created_at || "—" }}</td>
+                      <td class="exam-actions-cell">
+                        <button
+                          v-if="inc.status === 'open'"
+                          type="button"
+                          class="btn btn-sm"
+                          :disabled="opsBusy"
+                          @click="resolveIncident(String(inc.id))"
+                        >
+                          Resolve
+                        </button>
+                        <span v-else class="muted">—</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-else class="exam-candidate-empty">
+                No incidents logged for this examination yet.
+              </p>
+            </article>
+            <article v-else class="exam-row roster-empty">
+              <div class="roster-empty-copy">
+                <strong>Select an examination</strong>
+                <p>Download an exam first, then log hall incidents against it.</p>
+              </div>
+            </article>
+          </template>
         </section>
       </section>
 
-      <!-- CANDIDATE PCS -->
-      <section v-else-if="active === 'workstations'" class="stack exams-page">
-        <header class="page-intro">
-          <h1>Candidate computers</h1>
-          <p class="lede">
-            When a candidate computer joins the centre network, it shows up here automatically.
-          </p>
-        </header>
-
-        <div class="block-head exams-roster-head">
-          <h2>
-            Connected PCs
-            <span class="exams-tab-count">({{ workstations.length }})</span>
-          </h2>
-        </div>
-        <p v-if="opsNotice" class="inline-ok">{{ opsNotice }}</p>
-
-        <article v-if="workstations.length" class="exam-row">
-          <div class="exam-candidate-list">
-            <table class="exam-candidate-table exam-candidate-table-pcs">
-              <thead>
-                <tr>
-                  <th>Computer</th>
-                  <th>Status</th>
-                  <th>Last seen</th>
-                  <th>Exam</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="pc in workstations" :key="String(pc.id)">
-                  <td>
-                    <div class="exam-candidate-id">
-                      <span class="exam-candidate-number">{{ pc.display_name || pc.device_id || "PC" }}</span>
-                      <span class="exam-candidate-name mono">{{ pc.ip || "No address yet" }}</span>
-                    </div>
-                  </td>
-                  <td>
-                    <span
-                      class="pill"
-                      :class="
-                        pc.status === 'online'
-                          ? 'pill-ok'
-                          : pc.status === 'busy'
-                            ? 'pill-warn'
-                            : 'pill-bad'
-                      "
-                    >
-                      {{
-                        pc.status === "online"
-                          ? "Online"
-                          : pc.status === "busy"
-                            ? "In use"
-                            : "Offline"
-                      }}
-                    </span>
-                  </td>
-                  <td class="pc-last-seen">{{ pc.last_seen_at || "—" }}</td>
-                  <td>
-                    <select
-                      class="control exams-select pc-exam-select"
-                      :value="pc.assigned_exam_id || ''"
-                      :disabled="opsBusy"
-                      @change="assignPc(String(pc.id), ($event.target as HTMLSelectElement).value || null)"
-                    >
-                      <option value="">Not assigned</option>
-                      <option
-                        v-for="exam in exams"
-                        :key="String(exam.package_id)"
-                        :value="String(exam.package_id)"
-                      >
-                        {{ exam.title }}
-                      </option>
-                    </select>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
-        <article v-else class="exam-row roster-empty">
-          <div class="roster-empty-icon" aria-hidden="true">
-            <Monitor :size="22" />
-          </div>
-          <div class="roster-empty-copy">
-            <strong>No candidate PCs yet</strong>
-            <p>They appear here automatically when candidate software connects to this centre.</p>
-          </div>
-        </article>
-      </section>
-
-      <!-- HARDWARE -->
-      <section v-else-if="active === 'hardware'" class="stack">
-        <article class="panel">
-          <div class="panel-head">
-            <h2>Exam monitoring</h2>
-          </div>
-          <p class="copy">
-            When enabled, candidate workstations show a live webcam preview during the exam and
-            capture at least five stills spaced across the paper duration for attendance.
-          </p>
-          <label class="setting-toggle">
-            <input
-              v-model="attendanceCameraEnabled"
-              type="checkbox"
-              :disabled="settingsBusy"
-            />
-            <span>
-              <strong>Monitor candidates with webcam</strong>
-              <em>{{ attendanceCameraEnabled ? "On — camera required on exam page" : "Off — camera hidden on exam page" }}</em>
-            </span>
-          </label>
-          <div class="actions">
-            <button
-              type="button"
-              class="btn btn-primary"
-              :disabled="settingsBusy"
-              @click="saveCentreSettings"
-            >
-              {{ settingsBusy ? "Saving…" : "Save setting" }}
-            </button>
-            <button type="button" class="btn" :disabled="settingsBusy" @click="loadCentreSettings">
-              Reload
-            </button>
-          </div>
-          <p v-if="settingsNotice" class="copy ok">{{ settingsNotice }}</p>
-        </article>
-
-        <article class="panel">
-          <div class="panel-head">
-            <h2>Add a device</h2>
-          </div>
-          <p class="copy">Record cameras and readers used at this centre. Capture itself comes later.</p>
-          <div class="form-grid">
-            <label>
-              What kind of device?
-              <select v-model="hwForm.kind">
-                <option value="webcam">Webcam / camera</option>
-                <option value="fingerprint">Fingerprint reader</option>
-                <option value="smart_card">Smart card reader</option>
-                <option value="qr_scanner">QR / barcode scanner</option>
-              </select>
-            </label>
-            <label>
-              Manufacturer
-              <input v-model="hwForm.manufacturer" placeholder="Optional" />
-            </label>
-            <label>
-              Model
-              <input v-model="hwForm.model" placeholder="Optional" />
-            </label>
-            <label>
-              Driver version
-              <input v-model="hwForm.driver_version" placeholder="Optional" />
-            </label>
-          </div>
-          <div class="actions">
-            <button type="button" class="btn btn-primary" :disabled="opsBusy" @click="registerHardware">
-              Save
-            </button>
-          </div>
-          <p v-if="opsNotice" class="copy ok">{{ opsNotice }}</p>
-        </article>
-
-        <article class="panel">
-          <div class="panel-head">
-            <h2>Devices at this centre</h2>
-            <button type="button" class="btn" :disabled="opsBusy" @click="loadOps">Refresh</button>
-          </div>
-          <div v-if="hardware.length" class="iface-list">
-            <div v-for="dev in hardware" :key="String(dev.id)" class="iface">
-              <div>
-                <strong>{{
-                  dev.kind === "webcam"
-                    ? "Camera"
-                    : dev.kind === "fingerprint"
-                      ? "Fingerprint reader"
-                      : dev.kind === "smart_card"
-                        ? "Smart card reader"
-                        : dev.kind === "qr_scanner"
-                          ? "QR scanner"
-                          : dev.kind
-                }}</strong>
-                <span class="pill pill-muted">{{ dev.status === "ok" ? "OK" : dev.status }}</span>
-              </div>
-              <p class="hint-line">
-                {{ [dev.manufacturer, dev.model].filter(Boolean).join(" · ") || "No brand/model noted" }}
-              </p>
-              <button type="button" class="btn" :disabled="opsBusy" @click="diagnoseHardware(String(dev.id))">
-                Mark as working
+      <!-- SETTINGS -->
+      <section v-else-if="active === 'hardware'" class="settings-dash exams-page">
+        <header class="home-hero pcs-hero settings-hero">
+          <div class="home-hero-copy">
+            <p class="home-greeting">Settings</p>
+            <h1>
+              {{ settingsHeadline }}
+              <CheckCircle2
+                v-if="centreLinked && masterOnline"
+                class="home-hero-check"
+                :size="28"
+                aria-hidden="true"
+              />
+            </h1>
+            <p class="home-hero-lede">{{ settingsSupport }}</p>
+            <p v-if="settingsNotice" class="inline-ok">{{ settingsNotice }}</p>
+            <p v-else-if="opsNotice" class="inline-ok">{{ opsNotice }}</p>
+            <div class="home-hero-actions exams-hero-actions">
+              <button type="button" class="btn btn-primary" @click="openCentreLink">
+                <KeyRound :size="15" aria-hidden="true" />
+                {{ centreLinked ? "Change login" : "Configure login" }}
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :disabled="settingsBusy || opsBusy || refreshing"
+                @click="
+                  loadCentreSettings();
+                  loadOps();
+                "
+              >
+                <RotateCcw
+                  :size="15"
+                  :class="{ spin: settingsBusy || opsBusy }"
+                  aria-hidden="true"
+                />
+                Refresh
               </button>
             </div>
           </div>
-          <p v-else class="copy empty-hint">No devices listed yet. Add one above if you use cameras or readers.</p>
-        </article>
+          <div class="home-hero-art" aria-hidden="true">
+            <div class="network-hero-stage exams-hero-stage">
+              <Settings :size="42" stroke-width="1.7" />
+              <span
+                class="home-hero-stage-check"
+                :class="{ off: !centreLinked || !masterOnline }"
+              >
+                <Check v-if="centreLinked && masterOnline" :size="16" stroke-width="3" />
+                <X v-else :size="14" stroke-width="3" />
+              </span>
+            </div>
+          </div>
+        </header>
+
+        <div class="home-metrics exams-metrics settings-metrics">
+          <button
+            type="button"
+            class="home-metric"
+            :class="[
+              !centreLinked ? 'tone-orange' : masterOnline ? 'tone-green' : 'tone-sky',
+              { 'is-active': settingsFocus === 'cloud' },
+            ]"
+            :aria-pressed="settingsFocus === 'cloud'"
+            @click="settingsFocus = 'cloud'"
+          >
+            <span class="home-metric-icon"><KeyRound :size="16" /></span>
+            <strong>{{ settingsCloudLabel }}</strong>
+            <span>Cloud</span>
+          </button>
+          <button
+            type="button"
+            class="home-metric"
+            :class="[
+              attendanceCameraEnabled ? 'tone-green' : 'tone-sky',
+              { 'is-active': settingsFocus === 'monitoring' },
+            ]"
+            :aria-pressed="settingsFocus === 'monitoring'"
+            @click="settingsFocus = 'monitoring'"
+          >
+            <span class="home-metric-icon"><Camera :size="16" /></span>
+            <strong>{{ attendanceCameraEnabled ? "On" : "Off" }}</strong>
+            <span>Webcam</span>
+          </button>
+          <button
+            type="button"
+            class="home-metric"
+            :class="[
+              examFullscreenEnabled ? 'tone-green' : 'tone-sky',
+              { 'is-active': settingsFocus === 'monitoring' },
+            ]"
+            :aria-pressed="settingsFocus === 'monitoring'"
+            @click="settingsFocus = 'monitoring'"
+          >
+            <span class="home-metric-icon"><Maximize2 :size="16" /></span>
+            <strong>{{ examFullscreenEnabled ? "On" : "Off" }}</strong>
+            <span>Fullscreen</span>
+          </button>
+          <button
+            type="button"
+            class="home-metric tone-blue"
+            :class="{ 'is-active': settingsFocus === 'devices' }"
+            :aria-pressed="settingsFocus === 'devices'"
+            @click="settingsFocus = 'devices'"
+          >
+            <span class="home-metric-icon"><HardDrive :size="16" /></span>
+            <strong>{{ hardware.length }}</strong>
+            <span>Devices</span>
+          </button>
+        </div>
+
+        <section class="home-panel exams-roster-panel settings-panels" aria-live="polite">
+          <article
+            v-if="settingsFocus === 'cloud'"
+            class="exam-row settings-block"
+          >
+            <div class="block-head exams-roster-head settings-block-head">
+              <div class="exams-roster-title">
+                <h2>Cloud login</h2>
+                <p class="exams-roster-meta">
+                  {{
+                    centreLinked
+                      ? "Credentials and venue identity for this centre"
+                      : "Required before downloading examinations"
+                  }}
+                </p>
+              </div>
+              <span
+                class="pill"
+                :class="
+                  !centreLinked
+                    ? 'pill-muted'
+                    : masterOnline
+                      ? 'pill-ok'
+                      : 'pill-warn'
+                "
+              >
+                {{
+                  !centreLinked
+                    ? "Not linked"
+                    : masterOnline
+                      ? "Cloud online"
+                      : "Cloud offline"
+                }}
+              </span>
+            </div>
+            <dl v-if="cloudCentre" class="settings-facts">
+              <div>
+                <dt>College</dt>
+                <dd>{{ collegeName || "—" }}</dd>
+              </div>
+              <div v-if="collegeCode">
+                <dt>College code</dt>
+                <dd class="mono">{{ collegeCode }}</dd>
+              </div>
+              <div>
+                <dt>Venue</dt>
+                <dd>{{ venueName || "—" }}</dd>
+              </div>
+              <div>
+                <dt>Venue code</dt>
+                <dd class="mono">{{ cloudCentre.code || "—" }}</dd>
+              </div>
+              <div v-if="centreLocation">
+                <dt>Location</dt>
+                <dd>{{ centreLocation }}</dd>
+              </div>
+              <div v-if="cloudServer">
+                <dt>Client ID</dt>
+                <dd class="mono select-all">{{ cloudServer.client_id || "—" }}</dd>
+              </div>
+            </dl>
+            <p v-else-if="centreLinked && localCentreName" class="settings-fallback">
+              Centre: {{ localCentreName }}
+            </p>
+            <p v-else class="settings-fallback">
+              No Cloud identity yet. Configure login to link this venue.
+            </p>
+            <div class="settings-block-actions">
+              <button type="button" class="btn btn-primary" @click="openCentreLink">
+                <KeyRound :size="15" aria-hidden="true" />
+                {{ centreLinked ? "Change login" : "Configure login" }}
+              </button>
+              <button
+                v-if="centreLinked"
+                type="button"
+                class="btn"
+                :disabled="linkBusy"
+                @click="requestClearCredentials"
+              >
+                {{ linkBusy ? "Removing…" : "Remove login" }}
+              </button>
+            </div>
+          </article>
+
+          <article
+            v-if="settingsFocus === 'monitoring'"
+            class="exam-row settings-block"
+          >
+            <div class="block-head exams-roster-head settings-block-head">
+              <div class="exams-roster-title">
+                <h2>Exam monitoring</h2>
+                <p class="exams-roster-meta">
+                  Applies the next time a candidate starts a paper
+                </p>
+              </div>
+            </div>
+            <label class="setting-toggle">
+              <input
+                v-model="attendanceCameraEnabled"
+                type="checkbox"
+                :disabled="settingsBusy"
+              />
+              <span>
+                <strong>Monitor candidates with webcam</strong>
+                <em>{{
+                  attendanceCameraEnabled
+                    ? "On — camera shown on exam page"
+                    : "Off — camera hidden on exam page"
+                }}</em>
+              </span>
+            </label>
+            <label class="setting-toggle">
+              <input
+                v-model="examFullscreenEnabled"
+                type="checkbox"
+                :disabled="settingsBusy"
+              />
+              <span>
+                <strong>Force fullscreen during exam</strong>
+                <em>{{
+                  examFullscreenEnabled
+                    ? "On — candidate app locks to fullscreen"
+                    : "Off — candidate stays in a normal window"
+                }}</em>
+              </span>
+            </label>
+            <div class="settings-block-actions">
+              <button
+                type="button"
+                class="btn btn-primary"
+                :disabled="settingsBusy"
+                @click="saveCentreSettings"
+              >
+                {{ settingsBusy ? "Saving…" : "Save settings" }}
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :disabled="settingsBusy"
+                @click="loadCentreSettings"
+              >
+                Reload
+              </button>
+            </div>
+          </article>
+
+          <article
+            v-if="settingsFocus === 'devices'"
+            class="exam-row settings-block"
+          >
+            <div class="block-head exams-roster-head settings-block-head">
+              <div class="exams-roster-title">
+                <h2>Devices</h2>
+                <p class="exams-roster-meta">
+                  Cameras and readers at this centre
+                </p>
+              </div>
+            </div>
+
+            <div class="settings-device-form">
+              <p class="settings-device-lede">
+                Record hall hardware here. Capture and attendance wiring come later.
+              </p>
+              <div class="form-grid">
+                <label>
+                  What kind of device?
+                  <select v-model="hwForm.kind" class="control">
+                    <option value="webcam">Webcam / camera</option>
+                    <option value="fingerprint">Fingerprint reader</option>
+                    <option value="smart_card">Smart card reader</option>
+                    <option value="qr_scanner">QR / barcode scanner</option>
+                  </select>
+                </label>
+                <label>
+                  Manufacturer
+                  <input
+                    v-model="hwForm.manufacturer"
+                    class="control"
+                    placeholder="Optional"
+                  />
+                </label>
+                <label>
+                  Model
+                  <input v-model="hwForm.model" class="control" placeholder="Optional" />
+                </label>
+                <label>
+                  Driver version
+                  <input
+                    v-model="hwForm.driver_version"
+                    class="control"
+                    placeholder="Optional"
+                  />
+                </label>
+              </div>
+              <div class="settings-block-actions">
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  :disabled="opsBusy"
+                  @click="registerHardware"
+                >
+                  Add device
+                </button>
+              </div>
+            </div>
+
+            <div v-if="hardware.length" class="exam-candidate-list settings-device-list">
+              <table class="exam-candidate-table exam-candidate-table-actions">
+                <thead>
+                  <tr>
+                    <th>Device</th>
+                    <th>Status</th>
+                    <th>Details</th>
+                    <th class="exam-actions-col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="dev in hardware" :key="String(dev.id)">
+                    <td>
+                      <div class="exam-candidate-id">
+                        <span class="exam-candidate-name">{{
+                          hardwareKindLabel(dev.kind)
+                        }}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span
+                        class="pill"
+                        :class="dev.status === 'ok' ? 'pill-ok' : 'pill-muted'"
+                      >
+                        {{ dev.status === "ok" ? "OK" : dev.status || "—" }}
+                      </span>
+                    </td>
+                    <td>
+                      {{
+                        [dev.manufacturer, dev.model, dev.driver_version]
+                          .filter(Boolean)
+                          .join(" · ") || "—"
+                      }}
+                    </td>
+                    <td class="exam-actions-cell">
+                      <button
+                        type="button"
+                        class="btn"
+                        :disabled="opsBusy"
+                        @click="diagnoseHardware(String(dev.id))"
+                      >
+                        Mark as working
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="roster-empty-copy settings-device-empty">
+              <strong>No devices listed yet</strong>
+              <p>Add a camera or reader if this hall uses them.</p>
+            </div>
+          </article>
+        </section>
+      </section>
+
+      <!-- REPORTS -->
+      <section v-else-if="active === 'logs'" class="reports-dash exams-page">
+        <header class="home-hero pcs-hero reports-hero">
+          <div class="home-hero-copy">
+            <p class="home-greeting">Reports</p>
+            <h1>
+              {{ reportsHeadline }}
+              <CheckCircle2
+                v-if="runtimeOk && candidatesWritingCount === 0 && openIncidentsCount === 0"
+                class="home-hero-check"
+                :size="28"
+                aria-hidden="true"
+              />
+            </h1>
+            <p class="home-hero-lede">{{ reportsSupport }}</p>
+            <div class="home-hero-actions exams-hero-actions">
+              <button
+                type="button"
+                class="btn btn-primary"
+                title="Copy join address"
+                :disabled="!joinAddressSet"
+                @click="copyJoinAddress"
+              >
+                <Copy :size="15" aria-hidden="true" />
+                {{ copyNotice || "Copy join address" }}
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :disabled="reportBusy"
+                @click="loadReports()"
+              >
+                <RotateCcw :size="15" :class="{ spin: reportBusy }" aria-hidden="true" />
+                {{ reportBusy ? "Refreshing…" : "Refresh" }}
+              </button>
+            </div>
+          </div>
+          <div class="home-hero-art" aria-hidden="true">
+            <div class="network-hero-stage exams-hero-stage">
+              <BarChart3 :size="42" stroke-width="1.7" />
+              <span
+                class="home-hero-stage-check"
+                :class="{ off: !runtimeOk || openIncidentsCount > 0 }"
+              >
+                <Check
+                  v-if="runtimeOk && openIncidentsCount === 0"
+                  :size="16"
+                  stroke-width="3"
+                />
+                <X v-else :size="14" stroke-width="3" />
+              </span>
+            </div>
+          </div>
+        </header>
+
+        <div class="home-metrics exams-metrics reports-metrics">
+          <button
+            type="button"
+            class="home-metric tone-blue"
+            :class="{ 'is-active': reportsFocus === 'attendance' }"
+            :aria-pressed="reportsFocus === 'attendance'"
+            @click="reportsFocus = 'attendance'"
+          >
+            <span class="home-metric-icon"><PenLine :size="16" /></span>
+            <strong>{{ reportAttendanceToday }}</strong>
+            <span>Attendance today</span>
+          </button>
+          <button
+            type="button"
+            class="home-metric"
+            :class="[
+              openIncidentsCount ? 'tone-orange' : 'tone-green',
+              { 'is-active': reportsFocus === 'incidents' },
+            ]"
+            :aria-pressed="reportsFocus === 'incidents'"
+            @click="reportsFocus = 'incidents'"
+          >
+            <span class="home-metric-icon"><ShieldAlert :size="16" /></span>
+            <strong>{{ openIncidentsCount }}</strong>
+            <span>Open incidents</span>
+          </button>
+          <button
+            type="button"
+            class="home-metric tone-green"
+            :class="{ 'is-active': reportsFocus === 'pcs' }"
+            :aria-pressed="reportsFocus === 'pcs'"
+            @click="reportsFocus = 'pcs'"
+          >
+            <span class="home-metric-icon"><Monitor :size="16" /></span>
+            <strong>{{ onlinePcs }}</strong>
+            <span>PCs online</span>
+          </button>
+          <button
+            type="button"
+            class="home-metric tone-sky"
+            :class="{ 'is-active': reportsFocus === 'sync' }"
+            :aria-pressed="reportsFocus === 'sync'"
+            @click="reportsFocus = 'sync'"
+          >
+            <span class="home-metric-icon"><CloudUpload :size="16" /></span>
+            <strong>{{ syncHistory.length }}</strong>
+            <span>Sync events</span>
+          </button>
+        </div>
+
+        <section class="home-panel exams-roster-panel reports-panels" aria-live="polite">
+          <article
+            v-if="reportsFocus === 'attendance'"
+            class="exam-row settings-block reports-block"
+          >
+            <div class="block-head exams-roster-head settings-block-head">
+              <div class="exams-roster-title">
+                <h2>
+                  Attendance
+                  <template v-if="reportAttendance.length">
+                    ({{ Math.min(reportAttendance.length, 40) }})
+                  </template>
+                </h2>
+                <p class="exams-roster-meta">
+                  {{ candidatesWritingCount }} writing now · {{ reportAttendanceToday }} today
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn"
+                :disabled="!reportAttendance.length"
+                @click="exportAttendanceCsv"
+              >
+                Export CSV
+              </button>
+            </div>
+            <div v-if="reportAttendance.length" class="exam-candidate-list">
+              <table class="exam-candidate-table">
+                <thead>
+                  <tr>
+                    <th>Candidate</th>
+                    <th>Examination</th>
+                    <th>Method</th>
+                    <th>Checked in</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="(row, idx) in reportAttendance.slice(0, 40)"
+                    :key="String(row.id ?? idx)"
+                  >
+                    <td>
+                      <div class="exam-candidate-id">
+                        <span class="exam-candidate-number mono">{{
+                          row.candidate_number || "—"
+                        }}</span>
+                        <span v-if="row.candidate_name" class="exam-candidate-name">{{
+                          row.candidate_name
+                        }}</span>
+                      </div>
+                    </td>
+                    <td>{{ examTitleFor(row.exam_id) }}</td>
+                    <td>
+                      <span class="pill pill-muted">{{
+                        row.method || row.source || "check-in"
+                      }}</span>
+                    </td>
+                    <td>{{ row.checked_in_at || row.created_at || "—" }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="roster-empty-copy">
+              <strong>No attendance records yet</strong>
+              <p>Check-ins appear here when candidates are recorded for an exam.</p>
+            </div>
+          </article>
+
+          <article
+            v-if="reportsFocus === 'pcs'"
+            class="exam-row settings-block reports-block"
+          >
+            <div class="block-head exams-roster-head settings-block-head">
+              <div class="exams-roster-title">
+                <h2>
+                  Candidate PCs
+                  <template v-if="workstations.length">
+                    ({{ filteredWorkstations.length }})
+                  </template>
+                </h2>
+                <p class="exams-roster-meta">
+                  <template v-if="joinAddressSet">Join {{ studentIp }} · </template>
+                  {{ onlinePcs }} online · {{ busyPcs }} signed in
+                </p>
+              </div>
+              <div class="exams-roster-tools">
+                <label v-if="exams.length" class="exams-select-label">
+                  <span class="sr-only">Exam</span>
+                  <select v-model="pcsExamFilter" class="control exams-select">
+                    <option value="">All exams</option>
+                    <option
+                      v-for="exam in exams"
+                      :key="String(exam.package_id)"
+                      :value="String(exam.package_id)"
+                    >
+                      {{ exam.title || "Examination" }}
+                    </option>
+                  </select>
+                </label>
+                <label class="exam-search">
+                  <Search :size="14" aria-hidden="true" />
+                  <span class="sr-only">Search candidate PCs</span>
+                  <input
+                    v-model="pcsSearch"
+                    type="search"
+                    class="control"
+                    placeholder="Search PC, candidate, exam…"
+                  />
+                </label>
+              </div>
+            </div>
+            <div class="reports-pcs-filters">
+              <button
+                type="button"
+                class="btn btn-sm"
+                :class="{ 'is-active-filter': pcsFilter === 'all' }"
+                @click="pcsFilter = 'all'"
+              >
+                All ({{ workstations.length }})
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                :class="{ 'is-active-filter': pcsFilter === 'online' }"
+                @click="pcsFilter = 'online'"
+              >
+                Online ({{ onlinePcs }})
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                :class="{ 'is-active-filter': pcsFilter === 'busy' }"
+                @click="pcsFilter = 'busy'"
+              >
+                Signed in ({{ busyPcs }})
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                :class="{ 'is-active-filter': pcsFilter === 'offline' }"
+                @click="pcsFilter = 'offline'"
+              >
+                Offline ({{ offlinePcs }})
+              </button>
+            </div>
+            <div v-if="filteredWorkstations.length" class="exam-candidate-list">
+              <table class="exam-candidate-table exam-candidate-table-pcs">
+                <thead>
+                  <tr>
+                    <th>Computer</th>
+                    <th>Status</th>
+                    <th>Candidate</th>
+                    <th>Examination</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="pc in filteredWorkstations" :key="String(pc.id)">
+                    <td>
+                      <div class="exam-candidate-id">
+                        <span class="exam-candidate-number mono">{{
+                          pc.ip || pc.device_id || "—"
+                        }}</span>
+                        <span class="exam-candidate-name">{{
+                          pc.display_name || pc.device_id || "Candidate PC"
+                        }}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span
+                        class="pill"
+                        :class="
+                          pc.status === 'online'
+                            ? 'pill-ok'
+                            : pc.status === 'busy'
+                              ? 'pill-warn'
+                              : 'pill-bad'
+                        "
+                      >
+                        {{
+                          pc.status === "online"
+                            ? "Online"
+                            : pc.status === "busy"
+                              ? "Signed in"
+                              : "Offline"
+                        }}
+                      </span>
+                    </td>
+                    <td>
+                      <div v-if="pc.current_candidate_number" class="exam-candidate-id">
+                        <span class="exam-candidate-number mono">{{
+                          pc.current_candidate_number
+                        }}</span>
+                        <span class="exam-candidate-name">{{
+                          pc.current_candidate_name || "—"
+                        }}</span>
+                      </div>
+                      <span v-else class="pcs-idle">—</span>
+                    </td>
+                    <td>
+                      <span v-if="pcLiveExamId(pc)">{{
+                        examTitleFor(pcLiveExamId(pc))
+                      }}</span>
+                      <span v-else class="pcs-idle">—</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else-if="workstations.length && pcsSearch.trim()" class="roster-empty-copy">
+              <strong>No PCs match “{{ pcsSearch.trim() }}”</strong>
+              <p>Try another computer, candidate, or exam.</p>
+            </div>
+            <div v-else-if="workstations.length" class="roster-empty-copy">
+              <strong>Nothing in this filter</strong>
+              <p>Choose All to see every connected computer.</p>
+            </div>
+            <div v-else class="roster-empty-copy">
+              <strong>No candidate PCs yet</strong>
+              <p>They appear when Candidate Client connects to this centre.</p>
+            </div>
+          </article>
+
+          <article
+            v-if="reportsFocus === 'incidents'"
+            class="exam-row settings-block reports-block"
+          >
+            <div class="block-head exams-roster-head settings-block-head">
+              <div class="exams-roster-title">
+                <h2>
+                  Incidents
+                  <template v-if="reportIncidents.length">
+                    ({{ Math.min(reportIncidents.length, 40) }})
+                  </template>
+                </h2>
+                <p class="exams-roster-meta">
+                  {{ openIncidentsCount }} open across this centre
+                </p>
+              </div>
+            </div>
+            <div v-if="reportIncidents.length" class="exam-candidate-list">
+              <table class="exam-candidate-table">
+                <thead>
+                  <tr>
+                    <th>Status</th>
+                    <th>Category</th>
+                    <th>Examination</th>
+                    <th>Detail</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="inc in reportIncidents.slice(0, 40)"
+                    :key="String(inc.id)"
+                  >
+                    <td>
+                      <span
+                        class="pill"
+                        :class="
+                          String(inc.status) === 'open' ? 'pill-warn' : 'pill-muted'
+                        "
+                      >
+                        {{ String(inc.status || "—") }}
+                      </span>
+                    </td>
+                    <td>{{ inc.category || "—" }}</td>
+                    <td>{{ examTitleFor(inc.exam_id || inc.package_id) }}</td>
+                    <td>
+                      <div class="exam-candidate-id">
+                        <span class="exam-candidate-name">{{
+                          inc.description || inc.candidate_number || "—"
+                        }}</span>
+                        <span v-if="inc.created_at" class="exam-candidate-number mono">{{
+                          inc.created_at
+                        }}</span>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="roster-empty-copy">
+              <strong>No incidents logged</strong>
+              <p>Hall incidents logged from Examinations appear here.</p>
+            </div>
+          </article>
+
+          <article
+            v-if="reportsFocus === 'sync'"
+            class="exam-row settings-block reports-block"
+          >
+            <div class="block-head exams-roster-head settings-block-head">
+              <div class="exams-roster-title">
+                <h2>
+                  Sync history
+                  <template v-if="syncHistory.length">
+                    ({{ Math.min(syncHistory.length, 40) }})
+                  </template>
+                </h2>
+                <p class="exams-roster-meta">Downloads and uploads for this centre</p>
+              </div>
+              <button
+                type="button"
+                class="btn"
+                :disabled="!syncHistory.length"
+                @click="exportSyncHistoryCsv"
+              >
+                Export CSV
+              </button>
+            </div>
+            <div v-if="syncHistory.length" class="exam-candidate-list">
+              <table class="exam-candidate-table">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Action</th>
+                    <th>Result</th>
+                    <th>Detail</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="(row, idx) in syncHistory.slice(0, 40)"
+                    :key="String(row.id ?? idx)"
+                  >
+                    <td class="mono">{{ row.at || row.created_at || "—" }}</td>
+                    <td>{{ row.action || row.kind || "sync" }}</td>
+                    <td>
+                      <span
+                        class="pill"
+                        :class="
+                          row.ok === true || row.success === true
+                            ? 'pill-ok'
+                            : row.ok === false || row.success === false
+                              ? 'pill-bad'
+                              : 'pill-muted'
+                        "
+                      >
+                        {{
+                          row.ok === true || row.success === true
+                            ? "OK"
+                            : row.ok === false || row.success === false
+                              ? "Failed"
+                              : row.ok ?? row.success ?? "—"
+                        }}
+                      </span>
+                    </td>
+                    <td>{{ row.detail || row.message || "—" }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="roster-empty-copy">
+              <strong>No sync events yet</strong>
+              <p>Download and send activity will show up here.</p>
+            </div>
+          </article>
+        </section>
       </section>
 
       <!-- SOON -->
@@ -2717,116 +4160,6 @@ onUnmounted(() => {
         <p class="meta">Coming in a later update</p>
       </section>
     </main>
-
-    <aside v-if="showCentreRail" class="rail" aria-label="Centre details">
-      <header class="rail-head">
-        <div>
-          <h2>{{ collegeName || venueName || "Centre" }}</h2>
-          <p class="rail-cloud" :class="masterOnline ? 'is-online' : 'is-offline'">
-            <span class="conn-dot" :class="masterOnline ? 'on' : 'off'" aria-hidden="true" />
-            <span>
-              {{
-                masterOnline
-                  ? "Cloud online"
-                  : centreLinked
-                    ? "Cloud offline"
-                    : "Not linked yet"
-              }}
-            </span>
-          </p>
-        </div>
-      </header>
-
-      <template v-if="cloudCentre">
-        <dl class="rail-facts">
-          <div>
-            <dt>Name</dt>
-            <dd>{{ collegeName || "—" }}</dd>
-          </div>
-          <div v-if="collegeCode">
-            <dt>College code</dt>
-            <dd class="mono">{{ collegeCode }}</dd>
-          </div>
-          <div>
-            <dt>Venue</dt>
-            <dd>{{ venueName || "—" }}</dd>
-          </div>
-          <div>
-            <dt>Venue code</dt>
-            <dd class="mono">{{ cloudCentre.code || "—" }}</dd>
-          </div>
-          <div v-if="centreLocation">
-            <dt>
-              <MapPin :size="12" aria-hidden="true" />
-              Location
-            </dt>
-            <dd>{{ centreLocation }}</dd>
-          </div>
-          <div v-if="centreType">
-            <dt>Type</dt>
-            <dd>{{ centreType }}</dd>
-          </div>
-          <div v-if="centreCapacity != null">
-            <dt>Capacity</dt>
-            <dd>{{ centreCapacity }}</dd>
-          </div>
-          <div>
-            <dt>Status</dt>
-            <dd>
-              <span
-                class="pill"
-                :class="String(cloudCentre.status) === 'active' ? 'pill-ok' : 'pill-muted'"
-              >
-                {{ cloudCentre.status || "—" }}
-              </span>
-            </dd>
-          </div>
-        </dl>
-
-        <div v-if="cloudServer" class="rail-block">
-          <h3>Server</h3>
-          <dl class="rail-facts compact">
-            <div>
-              <dt>Server code</dt>
-              <dd class="mono">{{ cloudServer.server_code || "—" }}</dd>
-            </div>
-            <div>
-              <dt>Client ID</dt>
-              <dd class="mono select-all">{{ cloudServer.client_id || "—" }}</dd>
-            </div>
-            <div>
-              <dt>Server status</dt>
-              <dd>{{ cloudServer.status || "—" }}</dd>
-            </div>
-          </dl>
-        </div>
-      </template>
-
-      <div v-else class="rail-empty">
-        <KeyRound :size="22" aria-hidden="true" />
-        <strong>{{ centreLinked ? "Confirming centre…" : "Not linked yet" }}</strong>
-        <p>
-          {{
-            centreLinked
-              ? "Cloud is offline or the login could not be verified. Examinations can still run offline."
-              : "Open Link to Cloud and paste the client ID and secret to unlock Examinations."
-          }}
-        </p>
-        <p v-if="centreLinked && localCentreName" class="rail-hall">Centre: {{ localCentreName }}</p>
-        <button type="button" class="btn btn-primary" @click="openCentreLink">
-          {{ centreLinked ? "Change login" : "Configure login" }}
-        </button>
-      </div>
-
-      <div v-if="cloudCentre || centreLinked" class="rail-actions">
-        <button type="button" class="btn" @click="openCentreLink">
-          Change login
-        </button>
-        <button type="button" class="btn" :disabled="linkBusy" @click="requestClearCredentials">
-          {{ linkBusy ? "Removing…" : "Remove login" }}
-        </button>
-      </div>
-    </aside>
 
     <LinkCentrePanel
       v-if="showLinkPanel"
@@ -2916,22 +4249,46 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.incident-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 1rem;
+  padding: 1rem 1.1rem 0.25rem;
+}
+.incident-form label {
+  display: grid;
+  gap: 0.35rem;
+}
+.incident-form label span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.incident-form-wide {
+  grid-column: 1 / -1;
+}
+.incident-form .exam-row-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+  padding-bottom: 0.75rem;
+}
+.muted {
+  color: var(--muted);
+}
 .setting-toggle {
   display: flex;
   align-items: flex-start;
   gap: 0.75rem;
-  margin: 0.75rem 0 1rem;
-  padding: 0.95rem 1.05rem;
-  border: 1px solid var(--line);
+  margin: 0.55rem 0 0;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
   border-radius: var(--radius);
-  background: var(--paper);
-  box-shadow: var(--shadow);
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
   cursor: pointer;
   transition: border-color 160ms ease, background 160ms ease;
 }
 .setting-toggle:hover {
-  border-color: var(--line-strong);
-  background: color-mix(in srgb, var(--azure-50) 55%, var(--paper));
+  border-color: color-mix(in srgb, var(--azure-600) 28%, var(--line));
+  background: color-mix(in srgb, var(--azure-50) 45%, transparent);
 }
 .setting-toggle input {
   margin-top: 0.2rem;

@@ -52,6 +52,9 @@ onUnmounted(() => {
         aria-labelledby="link-modal-title"
       >
         <header class="link-head">
+          <div class="link-brand" aria-hidden="true">
+            <span class="link-mark">CBT</span>
+          </div>
           <div class="link-head-text">
             <h2 id="link-modal-title">{{ title }}</h2>
             <p>{{ subtitle }}</p>
@@ -148,14 +151,34 @@ onUnmounted(() => {
 }
 
 .link-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: flex-start;
-  justify-content: space-between;
   gap: 0.75rem;
+}
+
+.link-brand {
+  display: grid;
+  place-items: center;
+}
+
+.link-mark {
+  display: grid;
+  place-items: center;
+  width: 2.55rem;
+  height: 2.55rem;
+  border-radius: 12px;
+  background: linear-gradient(160deg, var(--navy-800), var(--azure-600));
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  box-shadow: 0 8px 16px -10px rgba(10, 107, 255, 0.7);
 }
 
 .link-head-text {
   min-width: 0;
+  grid-column: 2;
 }
 
 .link-head h2 {
@@ -203,20 +226,35 @@ onUnmounted(() => {
 
 .link-fields label {
   display: grid;
-  gap: 0.3rem;
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: var(--muted);
+  gap: 0.42rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #23406a;
 }
 
 .link-fields input {
   appearance: none;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: 0.55rem 0.7rem;
+  width: 100%;
+  min-height: 2.5rem;
+  border: 1.5px solid #d7e1ee;
+  border-radius: 0.75rem;
+  padding: 0.45rem 0.75rem;
   font: inherit;
-  color: var(--ink);
-  background: var(--panel);
+  font-size: 0.92rem;
+  line-height: 1.3;
+  color: #14315a;
+  background: #fff;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.link-fields input::placeholder {
+  color: #9aabbf;
+}
+
+.link-fields input:focus {
+  outline: none;
+  border-color: #4d8fff;
+  box-shadow: 0 0 0 4px rgba(26, 115, 255, 0.12);
 }
 
 .link-tip {

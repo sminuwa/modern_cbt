@@ -271,10 +271,20 @@ pub async fn credentials_clear(
     })))
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct PullBody {
+    /// When true (Manager “Replace local exams”), clear local sessions/submit
+    /// evidence so candidates can sit again. Does not delete outbound To send.
+    #[serde(default)]
+    pub reset_attempts: bool,
+}
+
 pub async fn pull(
     _auth: AdminAuth,
     State(state): State<AppState>,
+    body: Option<Json<PullBody>>,
 ) -> Result<Json<Value>, SyncError> {
+    let reset_attempts = body.map(|Json(b)| b.reset_attempts).unwrap_or(false);
     let creds = state.sync_credentials().await;
     let client = client_from_creds(&creds)?;
     let mut store = store_from_state(&state);
@@ -287,6 +297,7 @@ pub async fn pull(
     let mut roster_synced = 0u64;
     let mut roster_errors: Vec<String> = Vec::new();
     let mut ensure_errors: Vec<String> = Vec::new();
+    let mut attempts_reset_packages = 0u32;
 
     // Download = reconcile to Cloud's *current* offer (not an append-only cache).
     if result.master_reachable {
@@ -330,16 +341,25 @@ pub async fn pull(
                 Err(e) => roster_errors.push(format!("{package_id}: {e}")),
             }
         }
+
+        // Kept packages retain the same package_id, so prior submit rows would
+        // still block login. Intentional replace clears local attempt state only.
+        if reset_attempts {
+            attempts_reset_packages = crate::ops::clear_all_local_attempt_evidence(&state.pool)
+                .await
+                .map_err(SyncError::from)?;
+        }
     }
 
-    let mut body = serde_json::to_value(result).unwrap_or(json!({}));
-    if let Some(obj) = body.as_object_mut() {
+    let mut out = serde_json::to_value(result).unwrap_or(json!({}));
+    if let Some(obj) = out.as_object_mut() {
         obj.insert("roster_candidates".into(), json!(roster_synced));
         obj.insert("packages_ensured".into(), json!(packages_ensured));
         obj.insert("packages_offered".into(), json!(reconcile.offered.len()));
         obj.insert("packages_removed".into(), json!(reconcile.removed.len()));
         obj.insert("packages_removed_ids".into(), json!(reconcile.removed));
         obj.insert("packages_kept".into(), json!(reconcile.kept.len()));
+        obj.insert("attempts_reset_packages".into(), json!(attempts_reset_packages));
         if !roster_errors.is_empty() {
             obj.insert("roster_errors".into(), json!(roster_errors));
         }
@@ -347,7 +367,7 @@ pub async fn pull(
             obj.insert("ensure_errors".into(), json!(ensure_errors));
         }
     }
-    Ok(Json(body))
+    Ok(Json(out))
 }
 
 pub async fn push(

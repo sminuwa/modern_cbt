@@ -4,7 +4,8 @@ use serde_json::json;
 
 use crate::http::handlers::{
     academic, audit_logs, auth, candidates, centre_sync, centres, college_users, colleges,
-    eligibility, examinations, health, question_banks, questions, registrations, roles,
+    desktop_updates, eligibility, examinations, health, monitoring, question_banks, questions,
+    registrations, reports, results, roles,
 };
 use crate::models::User;
 
@@ -15,6 +16,13 @@ pub fn routes(route: &mut Router) {
     route.get(
         "/version",
         async || Json(json!({ "laravel": laravel::VERSION, "stack": "laravel-rust", "phase": "M5" })),
+    );
+    // Public — desktop apps check on launch (soft / required update policy).
+    route.get("/desktop-updates/{app}", desktop_updates::show);
+    route.get("/desktop-updates/{app}/tauri", desktop_updates::tauri_query);
+    route.get(
+        "/desktop-updates/{app}/tauri/{target}/{arch}/{current}",
+        desktop_updates::tauri_path,
     );
 
     route.post("/auth/login", auth::login);
@@ -252,6 +260,32 @@ pub fn routes(route: &mut Router) {
             "/colleges/{college}/examination-packages/{package}/distribute",
             examinations::packages_distribute,
         );
+
+        // Phase 18 — scoring / results
+        route.get("/colleges/{college}/results", results::index);
+        route.get("/colleges/{college}/results/{result}", results::show);
+        route.post(
+            "/colleges/{college}/results/{result}/approve",
+            results::approve,
+        );
+        route.post(
+            "/colleges/{college}/results/{result}/publish",
+            results::publish,
+        );
+        route.post(
+            "/colleges/{college}/examinations/{examination}/score-inbound",
+            results::score_inbound,
+        );
+
+        // Phase 19 — reports / analytics
+        route.get("/colleges/{college}/reports/summary", reports::summary);
+        route.get("/colleges/{college}/reports/attendance", reports::attendance);
+        route.get("/colleges/{college}/results/export", reports::export_results);
+
+        // Live Monitoring (Phase 17 follow-on) — Master aggregates from sync
+        route.get("/colleges/{college}/monitoring/overview", monitoring::overview);
+        route.get("/colleges/{college}/monitoring/centres", monitoring::centres);
+        route.get("/colleges/{college}/monitoring/activity", monitoring::activity);
 
         route.get("/centres", centres::index);
         route.post("/centres", centres::store);

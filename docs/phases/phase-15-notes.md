@@ -12,7 +12,11 @@ Institutions without biometric scanners use the **workstation webcam** for atten
 4. Live mirrored preview stays under the question navigator for the rest of the sitting.
 5. If the camera is missing or denied, the exam **continues**; attendance is recorded as `camera_status: unavailable`.
 
-Fingerprint / QR / smart card / face matching remain deferred until hardware is available.
+Fingerprint / QR / smart card / face matching remain deferred until hardware is available (tracked outside the V1 hall path).
+
+## Status
+
+**Phase 15-lite: done** for camera attendance. Full biometric hardware adapters are explicitly out of V1.
 
 ## Runtime
 

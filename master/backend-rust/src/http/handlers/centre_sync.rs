@@ -540,13 +540,22 @@ pub async fn events(form: ValidRequest<SyncEventsBody>) -> laravel::Result<Respo
             continue;
         }
 
+        let stored_entity = entity_type.clone();
         create!(CentreSyncInboundEvent {
             event_id,
             centre_id: auth.server.centre_id,
             server_id: Some(auth.server.id),
             entity_type,
-            payload: DbJson(payload),
+            payload: DbJson(payload.clone()),
         })
+        .await?;
+        // Phase 18 — score submissions into provisional examination_results.
+        let _ = crate::support::results_service::maybe_score_inbound_event(
+            &stored_entity,
+            &payload,
+            auth.server.centre_id,
+            event_id,
+        )
         .await?;
         acked.push(event_id);
     }

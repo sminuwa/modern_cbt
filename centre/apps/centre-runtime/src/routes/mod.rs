@@ -4,6 +4,7 @@ mod health;
 mod network;
 mod ops;
 mod sync;
+mod updates;
 
 use axum::{
     middleware::from_fn,
@@ -24,10 +25,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/discovery", get(network::discovery_public))
         .route("/status", get(health::status))
         .route("/discovery", get(network::discovery_public))
+        .route("/v1/updates/{app}", get(updates::check))
+        .route("/v1/updates/{app}/tauri", get(updates::tauri_check))
         .route("/v1/workstations/register", post(ops::workstation_register))
         .route("/v1/workstations/heartbeat", post(ops::workstation_heartbeat))
         .route("/v1/exams/active", get(ops::exams_active))
         .route("/v1/candidate/login", post(candidate::login))
+        .route("/v1/candidate/logout", post(candidate::logout))
         .route("/v1/candidate/exams", get(candidate::exams))
         .route(
             "/v1/candidate/exams/{id}/start",
@@ -98,7 +102,15 @@ pub fn build_router(state: AppState) -> Router {
             "/v1/admin/hardware",
             get(ops::hardware_list).post(ops::hardware_register),
         )
-        .route("/v1/admin/hardware/{id}/diagnose", post(ops::hardware_diagnose));
+        .route("/v1/admin/hardware/{id}/diagnose", post(ops::hardware_diagnose))
+        .route(
+            "/v1/admin/incidents",
+            get(ops::incidents_list).post(ops::incidents_create),
+        )
+        .route(
+            "/v1/admin/incidents/{id}/resolve",
+            post(ops::incidents_resolve),
+        );
 
     public
         .merge(admin)

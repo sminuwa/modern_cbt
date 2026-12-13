@@ -34,6 +34,38 @@ async fn read_error(res: reqwest::Response) -> String {
     }
 }
 
+pub async fn check_desktop_update(cfg: &ClientConfig) -> Result<Value, String> {
+    let current = env!("CARGO_PKG_VERSION");
+    let url = format!(
+        "{}/v1/updates/candidate-client?current={}",
+        base(cfg),
+        urlencoding_simple(current)
+    );
+    let res = client()
+        .await?
+        .get(url)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("Update check failed: {e}"))?;
+    if !res.status().is_success() {
+        return Err(read_error(res).await);
+    }
+    let body: Value = res.json().await.map_err(|e| e.to_string())?;
+    Ok(body.get("data").cloned().unwrap_or(body))
+}
+
+fn urlencoding_simple(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 pub async fn health(cfg: &ClientConfig) -> Result<String, String> {
     let url = format!("{}/v1/health", base(cfg));
     let res = client()
@@ -167,12 +199,14 @@ pub async fn save_answers(
     candidate_number: &str,
     client_event_id: &str,
     answers: Value,
+    marked_for_review: Value,
 ) -> Result<Value, String> {
     let url = format!("{}/v1/candidate/exams/{package_id}/answers", base(cfg));
     let body = json!({
         "candidate_number": candidate_number,
         "client_event_id": client_event_id,
         "answers": answers,
+        "marked_for_review": marked_for_review,
     });
     let res = client()
         .await?
@@ -193,12 +227,15 @@ pub async fn submit_exam(
     candidate_number: &str,
     client_event_id: &str,
     answers: Value,
+    marked_for_review: Value,
 ) -> Result<Value, String> {
     let url = format!("{}/v1/candidate/exams/{package_id}/submit", base(cfg));
     let body = json!({
         "candidate_number": candidate_number,
         "client_event_id": client_event_id,
         "answers": answers,
+        "marked_for_review": marked_for_review,
+        "device_id": cfg.device_id,
     });
     let res = client()
         .await?
@@ -207,6 +244,22 @@ pub async fn submit_exam(
         .send()
         .await
         .map_err(|e| format!("Submit failed: {e}"))?;
+    if !res.status().is_success() {
+        return Err(read_error(res).await);
+    }
+    res.json().await.map_err(|e| e.to_string())
+}
+
+pub async fn logout(cfg: &ClientConfig) -> Result<Value, String> {
+    let url = format!("{}/v1/candidate/logout", base(cfg));
+    let body = json!({ "device_id": cfg.device_id });
+    let res = client()
+        .await?
+        .post(url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Logout failed: {e}"))?;
     if !res.status().is_success() {
         return Err(read_error(res).await);
     }

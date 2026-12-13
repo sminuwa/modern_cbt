@@ -50,10 +50,12 @@ Operations
     Semesters
     Levels
   Operations
-    Live Monitoring       → Coming soon
-    Incidents             → Coming soon
+    Live Monitoring       → centre online/stale, pulls, inbound activity (poll)
+    Incidents             → Coming soon (hall incidents on Centre Manager)
   Results & Reports
-    Results / Analytics / Reports → Coming soon
+    Results               → provisional scores, approve / publish
+    Analytics             → pass/fail aggregates by exam/course/department/centre
+    Reports               → result table + CSV export
   Sync & Monitoring
     Synchronization / System Logs → Coming soon
   Users & Access
