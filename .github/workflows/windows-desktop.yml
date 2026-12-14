@@ -60,7 +60,7 @@ jobs:
           if ($env:TAURI_SIGNING_PRIVATE_KEY) {
             npm run tauri:build:windows
           } else {
-            npx tauri build --bundles nsis,msi --config '{\"bundle\":{\"createUpdaterArtifacts\":false}}'
+            npx tauri build --bundles nsis,msi --config src-tauri/tauri.ci.conf.json
           }
 
       - name: Collect artifacts
