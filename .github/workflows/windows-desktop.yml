@@ -1,0 +1,80 @@
+name: Windows desktop builds
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build ${{ matrix.app }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: centre-manager
+            path: centre/apps/centre-manager
+            artifact: cbt-centre-manager-windows
+          - app: candidate-client
+            path: client
+            artifact: cbt-candidate-client-windows
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: ${{ matrix.path }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ${{ matrix.path }}/package-lock.json
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            ${{ matrix.path }}/src-tauri
+          shared-key: windows-${{ matrix.app }}
+
+      - name: Install frontend deps
+        run: npm ci
+
+      - name: Build Windows installers (NSIS + MSI)
+        env:
+          # Updater signatures — key is under signing/ for this repo's release path.
+          TAURI_SIGNING_PRIVATE_KEY_PATH: ${{ github.workspace }}/signing/cbt-desktop.key
+        run: npm run tauri:build:windows
+
+      - name: Collect artifacts
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $out = "dist-windows/${{ matrix.artifact }}"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $bundle = Get-ChildItem -Path "${{ matrix.path }}/src-tauri/target/release/bundle" -Recurse -Include *.exe,*.msi,*.sig -ErrorAction SilentlyContinue
+          if (-not $bundle) {
+            Write-Error "No Windows bundle outputs found under ${{ matrix.path }}/src-tauri/target/release/bundle"
+          }
+          foreach ($f in $bundle) {
+            Copy-Item $f.FullName -Destination (Join-Path $out $f.Name) -Force
+            Write-Host "Collected $($f.Name)"
+          }
+          Get-ChildItem $out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist-windows/${{ matrix.artifact }}/*
+          if-no-files-found: error
+          retention-days: 30

@@ -5,6 +5,7 @@ Product backlog items that are *not yet built* belong in [future-features.md](./
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | **Windows desktop CI:** `windows-desktop.yml` builds Centre Manager + Candidate Client NSIS/MSI on `windows-latest`. Notes: [windows-desktop-builds.md](./phases/windows-desktop-builds.md). |
 | 2026-12-13 | **Public institution landing V1:** Master `/` + `/register`; `POST /api/v1/public/institution-applications` creates pending colleges; Colleges **Activate application**. Notes: [public-institution-landing-notes.md](./phases/public-institution-landing-notes.md). |
 | 2026-12-13 | **Centre Backup V1:** Runtime ops-only backup/restore (excludes exam packages); Manager Backup tab. Notes: [centre-backup-notes.md](./phases/centre-backup-notes.md). |
 | 2026-12-13 | **Master UI path:** migrated CBT Central Core from `cbt-central-core-vue3/` into canonical `master/frontend/`; old path is a redirect README. ADR-011 updated. |
