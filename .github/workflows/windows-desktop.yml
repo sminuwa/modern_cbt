@@ -52,9 +52,16 @@ jobs:
 
       - name: Build Windows installers (NSIS + MSI)
         env:
-          # Updater signatures — key is under signing/ for this repo's release path.
-          TAURI_SIGNING_PRIVATE_KEY_PATH: ${{ github.workspace }}/signing/cbt-desktop.key
-        run: npm run tauri:build:windows
+          # Optional: set repo secret TAURI_SIGNING_PRIVATE_KEY for updater .sig files.
+          # Private key is gitignored (signing/*.key), so CI defaults to unsigned bundles.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        shell: pwsh
+        run: |
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            npm run tauri:build:windows
+          } else {
+            npx tauri build --bundles nsis,msi --config '{\"bundle\":{\"createUpdaterArtifacts\":false}}'
+          }
 
       - name: Collect artifacts
         shell: pwsh
@@ -62,9 +69,19 @@ jobs:
         run: |
           $out = "dist-windows/${{ matrix.artifact }}"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $bundle = Get-ChildItem -Path "${{ matrix.path }}/src-tauri/target/release/bundle" -Recurse -Include *.exe,*.msi,*.sig -ErrorAction SilentlyContinue
-          if (-not $bundle) {
-            Write-Error "No Windows bundle outputs found under ${{ matrix.path }}/src-tauri/target/release/bundle"
+          # Cargo workspace puts release binaries at repo root target/, not under src-tauri/target.
+          $roots = @(
+            "target/release/bundle",
+            "${{ matrix.path }}/src-tauri/target/release/bundle"
+          )
+          $bundle = @()
+          foreach ($root in $roots) {
+            if (Test-Path $root) {
+              $bundle += Get-ChildItem -Path $root -Recurse -Include *.exe,*.msi,*.sig -ErrorAction SilentlyContinue
+            }
+          }
+          if (-not $bundle -or $bundle.Count -eq 0) {
+            Write-Error "No Windows bundle outputs found under target/release/bundle"
           }
           foreach ($f in $bundle) {
             Copy-Item $f.FullName -Destination (Join-Path $out $f.Name) -Force
