@@ -678,17 +678,13 @@ function canAdjustTime(person: Record<string, unknown>) {
   return isLiveAttempt(person);
 }
 
-function canUnlockSeat(person: Record<string, unknown>) {
+function canUnlockSeat(_person: Record<string, unknown>) {
   return true;
 }
 
 function toggleCandidateActions(person: Record<string, unknown>) {
   const key = candidateRowKey(person);
   candidateActionMenuKey.value = candidateActionMenuKey.value === key ? "" : key;
-}
-
-function closeCandidateActions() {
-  candidateActionMenuKey.value = "";
 }
 
 function requestCandidateAction(
@@ -3728,7 +3724,7 @@ onUnmounted(() => {
                 type="button"
                 class="btn"
                 :disabled="settingsBusy"
-                @click="loadCentreSettings"
+                @click="() => loadCentreSettings()"
               >
                 Reload
               </button>
@@ -4342,7 +4338,7 @@ onUnmounted(() => {
                 type="button"
                 class="btn"
                 :disabled="backupBusy || refreshing"
-                @click="loadBackup"
+                @click="() => loadBackup()"
               >
                 <RotateCcw
                   :size="15"

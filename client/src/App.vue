@@ -1117,7 +1117,7 @@ function selectOptionByKey(letter: string) {
   const q = currentQuestion.value
   if (!q || step.value !== 'exam' || examFrozen.value) return false
   const opts = optionsOf(q)
-  const match = opts.find((opt) => optionLabel(opt).toUpperCase() === letter.toUpperCase())
+  const match = opts.find((opt: any) => optionLabel(opt).toUpperCase() === letter.toUpperCase())
   if (!match) return false
   session.answers[itemKey(q, currentIndex.value)] = optionLabel(match)
   void autosave()
@@ -2062,13 +2062,12 @@ async function resetToLogin() {
             <div
               v-if="currentOptions.length"
               class="opts"
-              :class="{ 'is-binary': binaryOptions }"
               role="radiogroup"
               :aria-label="`Answers for question ${currentIndex + 1}`"
             >
               <label
-                v-for="opt in currentOptions"
-                :key="optionLabel(opt)"
+                v-for="(opt, idx) in currentOptions"
+                :key="opt.id || `${optionLabel(opt)}-${idx}`"
                 class="opt"
               >
                 <input
@@ -4172,12 +4171,6 @@ label.mt { margin-top: 0.85rem; }
   width: 100%;
   max-width: none;
 }
-.opts.is-binary {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: 100%;
-  max-width: none;
-  gap: 0.4rem;
-}
 .opt {
   position: relative;
   display: grid;
@@ -4193,10 +4186,6 @@ label.mt { margin-top: 0.85rem; }
   font-weight: 500;
   background: #fff;
   transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease, transform 160ms ease;
-}
-.opts.is-binary .opt {
-  min-height: 0;
-  padding: 0.55rem 0.75rem;
 }
 .opt input {
   position: absolute;
@@ -4386,7 +4375,6 @@ label.mt { margin-top: 0.85rem; }
     height: auto;
     min-height: 70vh;
   }
-  .opts.is-binary { grid-template-columns: 1fr; }
   .exam-stage { padding: 0.85rem 1rem; align-content: start; }
   .question-card { padding: 0.9rem 0.85rem 0.95rem; border-radius: 14px; }
   .stem { font-size: 1rem; margin-bottom: 0.6rem; }
