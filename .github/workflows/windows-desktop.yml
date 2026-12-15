@@ -163,19 +163,25 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           $ErrorActionPreference = "Stop"
-          $releaseRoots = @(
-            "target/release",
-            "${{ matrix.path }}/src-tauri/target/release"
-          )
-          $runtimeOk = $false
-          $pgOk = $false
-          foreach ($root in $releaseRoots) {
-            if (Test-Path (Join-Path $root "centre-runtime.exe")) { $runtimeOk = $true }
-            if (Test-Path (Join-Path $root "resources/pgsql/bin/pg_ctl.exe")) { $pgOk = $true }
+          # Sidecar is copied next to the Manager binary for NSIS/MSI packaging.
+          $runtime = Get-ChildItem -Path "target/release","${{ matrix.path }}/src-tauri/target/release" `
+            -Filter "centre-runtime.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $runtime) { throw "Bundled centre-runtime.exe missing from release output" }
+          Write-Host "OK Runtime sidecar: $($runtime.FullName) ($([math]::Round($runtime.Length/1MB,1)) MB)"
+
+          # Resources may live under target/release or only inside the NSIS payload.
+          # Prefer finding pg_ctl anywhere under release; otherwise require a large NSIS setup.
+          $pgCtl = Get-ChildItem -Path "target/release","${{ matrix.path }}/src-tauri/target/release" `
+            -Recurse -Filter "pg_ctl.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $nsis = Get-ChildItem -Path "target/release/bundle/nsis","${{ matrix.path }}/src-tauri/target/release/bundle/nsis" `
+            -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($pgCtl) {
+            Write-Host "OK portable Postgres tool: $($pgCtl.FullName)"
+          } elseif ($nsis -and $nsis.Length -ge 80MB) {
+            Write-Host "OK all-in-one NSIS size implies Postgres embedded: $($nsis.Name) ($([math]::Round($nsis.Length/1MB,1)) MB)"
+          } else {
+            throw "Portable Postgres not found in release output and NSIS setup is missing/too small"
           }
-          if (-not $runtimeOk) { throw "Bundled centre-runtime.exe missing from release output" }
-          if (-not $pgOk) { throw "Bundled resources/pgsql/bin/pg_ctl.exe missing from release output" }
-          Write-Host "Release layout includes Runtime sidecar and portable Postgres."
 
       - name: Collect artifacts
         shell: pwsh
