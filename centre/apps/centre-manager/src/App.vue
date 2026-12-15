@@ -384,7 +384,9 @@ const networkHeadline = computed(() =>
   runtimeOk.value ? "Exam service running" : "Exam service stopped",
 );
 const networkSupport = computed(() => {
-  if (!runtimeOk.value) return "Press Start to launch the exam service on this computer.";
+  if (!runtimeOk.value) {
+    return "Opening Manager starts the exam service automatically. Use Start if it is still down.";
+  }
   if (discovery.value) {
     return `Uptime ${uptimeLabel.value}. Candidate PCs join with the browser URL below.`;
   }
@@ -1056,13 +1058,17 @@ const readinessChecks = computed(() => [
   {
     id: "service",
     label: "Exam service is running",
-    detail: runtimeOk.value ? `Uptime ${uptimeLabel.value}` : "Start the service from Server & network",
+    detail: runtimeOk.value
+      ? `Uptime ${uptimeLabel.value}`
+      : "Manager starts the exam service automatically on open",
     ok: runtimeOk.value,
   },
   {
     id: "database",
     label: "Centre database is healthy",
-    detail: dbOk.value ? "Local store is responding" : "Check the database connection",
+    detail: dbOk.value
+      ? "Local store is responding"
+      : "Portable Postgres starts with the exam service on this PC",
     ok: dbOk.value,
   },
   {
@@ -2133,13 +2139,46 @@ const runtimeProgressFailedTitle = computed(() =>
   runtimeProgressMode.value === "restart" ? "Restart failed" : "Start failed",
 );
 
+async function ensureCentreStackOnLaunch() {
+  beginRuntimeProgress("start");
+  runtimeProgressLabel.value = "Preparing exam service…";
+  runtimeProgressDetail.value = "Starting local database and Runtime if needed.";
+  try {
+    const result = await invoke<Record<string, unknown>>("ensure_centre_stack");
+    if (result.already_running || result.ok) {
+      const up = result.already_running
+        ? true
+        : await waitForRuntime(5000);
+      if (up || result.ok) {
+        finishRuntimeProgress(
+          true,
+          "Exam service is ready",
+          "Link Cloud and download exams when you are ready.",
+        );
+        await refresh({ silent: true });
+        setTimeout(() => {
+          if (runtimeProgressDone.value) showRuntimeProgress.value = false;
+        }, 1600);
+        return;
+      }
+    }
+    finishRuntimeProgress(
+      false,
+      "Exam service needs attention",
+      "Use Start on Server & network, or reinstall Centre Manager.",
+    );
+  } catch (e) {
+    finishRuntimeProgress(false, "Could not prepare exam service", String(e));
+  }
+}
+
 async function startRuntime() {
   restartBusy.value = true;
   restartNotice.value = "";
   error.value = "";
   beginRuntimeProgress("start");
   try {
-    const result = await invoke<Record<string, unknown>>("runtime_start");
+    const result = await invoke<Record<string, unknown>>("ensure_centre_stack");
     if (result.already_running) {
       finishRuntimeProgress(true, "Exam service is already running", "No restart was needed.");
       restartNotice.value = "Exam service is already running.";
@@ -2148,7 +2187,8 @@ async function startRuntime() {
     }
     runtimeProgressLabel.value = "Waiting for health check…";
     runtimeProgressDetail.value = "Confirming the service answers on this machine.";
-    const up = await waitForRuntime(30000);
+    const up =
+      result.ok === true ? true : await waitForRuntime(30000);
     if (up) {
       finishRuntimeProgress(true, "Exam service is running", "Candidate PCs can join from the centre network.");
       restartNotice.value = "Exam service is running.";
@@ -2157,10 +2197,10 @@ async function startRuntime() {
       finishRuntimeProgress(
         false,
         "Service did not come up in time",
-        "Check the database, or set CENTRE_RUNTIME_BIN and try again.",
+        "Check ProgramData\\CBT\\centre\\logs, or reinstall Centre Manager.",
       );
       error.value =
-        "Start was requested, but the exam service did not come up in time. Check the database, or set CENTRE_RUNTIME_BIN and try again.";
+        "Start was requested, but the exam service did not come up in time. Check logs under ProgramData\\CBT\\centre\\logs.";
     }
   } catch (e) {
     finishRuntimeProgress(false, "Could not start exam service", String(e));
@@ -2329,6 +2369,10 @@ onMounted(async () => {
   }
   await loadCredentials({ force: true }).catch(() => {});
   await refresh();
+  // All-in-one: bring up Runtime (+ portable DB) automatically before Cloud/download UX.
+  if (!runtimeOk.value) {
+    await ensureCentreStackOnLaunch();
+  }
   connectOpsWs();
   document.addEventListener("click", onDocumentClick);
   // Background poll: no spinner, and do not disturb Cloud login.

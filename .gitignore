@@ -27,6 +27,9 @@ master/frontend/dist/
 /target/
 **/*.rs.bk
 
+# Downloaded Windows desktop installers (from CI)
+/dist-windows/
+
 # Env / secrets
 .env
 .env.*

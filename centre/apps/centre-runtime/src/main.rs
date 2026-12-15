@@ -11,6 +11,7 @@
 
 mod discovery;
 mod backup;
+mod env_load;
 mod ops;
 mod routes;
 mod server;
@@ -22,9 +23,7 @@ mod sync_store;
 use anyhow::Result;
 
 fn main() -> Result<()> {
-    // Prefer crate-local .env even when launched from the workspace root.
-    let _ = dotenvy::from_filename("centre/apps/centre-runtime/.env")
-        .or_else(|_| dotenvy::dotenv());
+    env_load::load_runtime_env();
 
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_else(|| "run".into());
@@ -37,6 +36,7 @@ fn main() -> Result<()> {
         "service" => service::run_as_service(),
         "install" => service::install_service(),
         "uninstall" => service::uninstall_service(),
+        "start" => service::start_service(),
         "status" => service::service_status(),
         "help" | "-h" | "--help" => {
             print_help();
@@ -57,6 +57,7 @@ fn print_help() {
            centre-runtime run         Start API in foreground (default)\n\
            centre-runtime service     Windows service entry\n\
            centre-runtime install     Install as Windows service\n\
+           centre-runtime start       Start installed Windows service\n\
            centre-runtime uninstall   Uninstall Windows service\n\
            centre-runtime status      Service status (Windows)\n"
     );

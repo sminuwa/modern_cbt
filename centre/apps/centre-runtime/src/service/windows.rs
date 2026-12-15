@@ -63,7 +63,7 @@ fn run_service_body() -> Result<()> {
 
     let rt = tokio::runtime::Runtime::new()?;
     let server = rt.spawn(async {
-        dotenvy::dotenv().ok();
+        crate::env_load::load_runtime_env();
         if let Err(e) = crate::server::run_foreground("windows-service").await {
             tracing::error!(error = %e, "runtime server failed");
         }
@@ -120,6 +120,22 @@ pub fn uninstall_service() -> Result<()> {
     let _ = service.stop();
     service.delete()?;
     println!("Uninstalled Windows service `{SERVICE_NAME}`.");
+    Ok(())
+}
+
+pub fn start_service() -> Result<()> {
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    let service = manager.open_service(
+        SERVICE_NAME,
+        ServiceAccess::START | ServiceAccess::QUERY_STATUS,
+    )?;
+    let status = service.query_status()?;
+    if status.current_state == ServiceState::Running {
+        println!("{SERVICE_NAME}: already running");
+        return Ok(());
+    }
+    service.start::<String>(&[])?;
+    println!("{SERVICE_NAME}: start requested");
     Ok(())
 }
 

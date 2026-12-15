@@ -1,20 +1,35 @@
-# Windows centre install helpers (Phase 11)
+# Windows centre install helpers (all-in-one V1)
 
-Full MSI/NSIS packaging lands with production rollout. These scripts cover the privileged network/firewall slice ICT officers need at install time.
+The **Centre Manager** NSIS installer is the supported venue path: it ships Manager + `centre-runtime.exe` + portable PostgreSQL, then elevates once to register the `CBTCentreRuntime` service and firewall rules.
 
-## Firewall
+ICT flow: **install → open Manager → link Cloud → Download exams**. Candidate Client remains a separate installer on hall PCs.
+
+## What the installer does
+
+1. Copies Manager, Runtime sidecar, and `resources/pgsql`.
+2. Runs `install-centre-stack.ps1` (elevated):
+   - Creates `%PROGRAMDATA%\CBT\centre\` (data, pgdata, logs, `runtime.env`)
+   - Initializes portable Postgres on `127.0.0.1:5433` (DB `cbt_centre`)
+   - Installs / starts Windows service `CBTCentreRuntime`
+   - Applies firewall helper (API `9080`, discovery `49080`; blocks Postgres LAN)
+3. Day-to-day Manager stays non-admin and auto-starts the service on launch.
+
+## Manual helpers (support / repair)
 
 ```powershell
-# From an elevated PowerShell prompt:
-.\configure-firewall.ps1 -ApiPort 9080 -DiscoveryPort 49080
+# Elevated — firewall only
+.\configure-firewall.ps1 -ApiPort 9080 -DiscoveryPort 49080 -PgPort 5433
+
+# Elevated — full stack repair (after copying files)
+.\install-centre-stack.ps1 -InstallDir "C:\Program Files\CBT Centre Manager"
 ```
 
-## Runtime service
+## Runtime service (manual)
 
 ```bat
 centre-runtime install
 sc failure CBTCentreRuntime reset= 86400 actions= restart/5000/restart/15000/restart/30000
-sc start CBTCentreRuntime
+centre-runtime start
 ```
 
 ## Network intent

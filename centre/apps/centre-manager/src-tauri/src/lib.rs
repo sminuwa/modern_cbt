@@ -1,3 +1,4 @@
+mod centre_stack;
 mod runtime_client;
 
 use cbt_common::EntityId;
@@ -105,6 +106,17 @@ async fn runtime_restart() -> Result<Value, String> {
 #[tauri::command]
 async fn runtime_start() -> Result<Value, String> {
     runtime_client::runtime_start().await
+}
+
+/// Ensure ProgramData, portable Postgres (if bundled), runtime.env, and Runtime service/process.
+#[tauri::command]
+async fn ensure_centre_stack() -> Result<Value, String> {
+    centre_stack::ensure_stack().await
+}
+
+#[tauri::command]
+fn centre_stack_status() -> Value {
+    centre_stack::stack_status()
 }
 
 #[tauri::command]
@@ -346,6 +358,8 @@ pub fn run() {
             runtime_admin,
             runtime_restart,
             runtime_start,
+            ensure_centre_stack,
+            centre_stack_status,
             network_interfaces,
             network_diagnostics,
             network_discovery,

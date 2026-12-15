@@ -21,6 +21,11 @@ pub fn uninstall_service() -> Result<()> {
     Ok(())
 }
 
+pub fn start_service() -> Result<()> {
+    println!("start: Windows-only. On this platform use `centre-runtime run`.");
+    Ok(())
+}
+
 pub fn service_status() -> Result<()> {
     println!("status: not a Windows service host; use `centre-runtime run` and GET /v1/ready");
     Ok(())
