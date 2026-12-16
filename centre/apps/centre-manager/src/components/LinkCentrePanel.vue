@@ -76,18 +76,18 @@ onUnmounted(() => {
             <input v-model="form.master_base_url" placeholder="http://127.0.0.1:8001" />
           </label>
           <label>
-            Client ID
-            <input v-model="form.centre_client_id" placeholder="ctr_…" autocomplete="off" />
+            Client number
+            <input v-model="form.centre_client_id" placeholder="6-digit number" autocomplete="off" />
           </label>
           <label>
-            Client secret
+            PIN
             <input
               v-model="form.centre_client_secret"
               type="password"
               :placeholder="
                 form.has_client_secret
-                  ? 'Leave blank to keep the saved secret'
-                  : 'Paste secret from Cloud'
+                  ? 'Leave blank to keep the saved PIN'
+                  : 'PIN from Cloud'
               "
               autocomplete="new-password"
             />

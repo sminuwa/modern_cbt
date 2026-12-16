@@ -7,8 +7,8 @@ CREATE TABLE IF NOT EXISTS local_exam_candidates (
     candidate_id TEXT,
     registration_id TEXT,
     registration_status TEXT NOT NULL DEFAULT 'registered',
-    meta JSONB NOT NULL DEFAULT '{}'::jsonb,
-    synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    meta TEXT NOT NULL DEFAULT '{}',
+    synced_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (package_id, candidate_number)
 );
 
@@ -17,4 +17,4 @@ CREATE INDEX IF NOT EXISTS local_exam_candidates_pkg_idx
 
 INSERT INTO schema_meta (key, value)
 VALUES ('phase', '13-roster')
-ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = datetime('now');

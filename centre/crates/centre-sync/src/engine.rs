@@ -9,9 +9,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::client::MasterSyncClient;
-use crate::download::{
-    finalize_part, package_final_path, package_part_path, resume_offset, write_chunk,
-};
+use crate::download::{package_final_path, package_part_path};
 use crate::queue::{
     enqueue_outbound, mark_acked, mark_retry, requeue_dead, OutboundRecord, OutboundStatus,
 };
@@ -181,20 +179,6 @@ async fn download_and_verify_package(
     package_id: &str,
 ) -> Result<()> {
     let bundle = client.download_package_json(package_id).await?;
-    let payload_bytes = serde_json::to_vec(&bundle.payload)?;
-    let part = package_part_path(store.sync_dir(), package_id);
-    let offset = resume_offset(&part);
-    if offset < payload_bytes.len() as u64 {
-        write_chunk(&part, offset, &payload_bytes[offset as usize..])?;
-    }
-    let final_path = package_final_path(store.sync_dir(), package_id);
-    if part.exists() {
-        finalize_part(&part, &final_path)?;
-    } else {
-        std::fs::create_dir_all(final_path.parent().unwrap_or(Path::new(".")))?;
-        std::fs::write(&final_path, &payload_bytes)?;
-    }
-
     let manifest = &bundle.manifest;
     let version = manifest
         .get("version")
@@ -223,17 +207,21 @@ async fn download_and_verify_package(
         canonical.as_bytes(),
     )?;
 
-    let stored_path = final_path
-        .canonicalize()
-        .unwrap_or_else(|_| {
-            if final_path.is_absolute() {
-                final_path.clone()
-            } else {
-                std::env::current_dir()
-                    .map(|cwd| cwd.join(&final_path))
-                    .unwrap_or_else(|_| final_path.clone())
-            }
-        });
+    // Seal only after the signature and hash match, so a bad download cannot replace a good paper.
+    let final_path = package_final_path(store.sync_dir(), package_id);
+    crate::package_seal::write_package_file(&final_path, canonical.as_bytes())?;
+    let part = package_part_path(store.sync_dir(), package_id);
+    let _ = std::fs::remove_file(part);
+
+    let stored_path = final_path.canonicalize().unwrap_or_else(|_| {
+        if final_path.is_absolute() {
+            final_path.clone()
+        } else {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(&final_path))
+                .unwrap_or_else(|_| final_path.clone())
+        }
+    });
     store
         .save_package_meta(
             package_id,
@@ -365,10 +353,7 @@ pub async fn enqueue_centre_event(
     Ok(rec)
 }
 
-pub async fn retry_outbound(
-    store: &mut dyn SyncStore,
-    event_id: &Uuid,
-) -> Result<OutboundRecord> {
+pub async fn retry_outbound(store: &mut dyn SyncStore, event_id: &Uuid) -> Result<OutboundRecord> {
     let mut rec = store
         .get_outbound(event_id)
         .await?
@@ -414,7 +399,9 @@ pub async fn apply_inbound_idempotent(
     if store.inbound_seen(&event_id).await? {
         return Ok(false);
     }
-    store.record_inbound(&event_id, entity_type, &payload).await?;
+    store
+        .record_inbound(&event_id, entity_type, &payload)
+        .await?;
     Ok(true)
 }
 

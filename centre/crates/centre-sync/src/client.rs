@@ -105,10 +105,7 @@ impl MasterSyncClient {
     }
 
     pub async fn probe_reachable(&self) -> bool {
-        self.fetch_me()
-            .await
-            .map(|_| true)
-            .unwrap_or(false)
+        self.fetch_me().await.map(|_| true).unwrap_or(false)
     }
 
     /// Master centre + server identity for the configured Basic credentials.

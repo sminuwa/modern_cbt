@@ -1,7 +1,7 @@
-//! All-in-one venue stack: ProgramData dirs, runtime.env, portable Postgres, Runtime service.
+//! Venue stack: ProgramData dirs, runtime.env, and the Runtime service.
 //!
-//! Windows install ships `centre-runtime` sidecar + optional `resources/pgsql`. Manager ensures
-//! the stack is healthy on launch so ICT only links Cloud and downloads exams.
+//! The centre database is one SQLite file created by Runtime. Exam packages are sealed files.
+//! Manager ensures Runtime is healthy on launch so ICT only links Cloud and downloads exams.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,17 +12,13 @@ use serde_json::{json, Value};
 
 #[cfg(windows)]
 const SERVICE_NAME: &str = "CBTCentreRuntime";
-const PG_PORT: u16 = 5433;
-const PG_USER: &str = "cbt";
-const PG_PASSWORD: &str = "cbt_centre_local";
-const PG_DB: &str = "cbt_centre";
 const ADMIN_TOKEN_DEFAULT: &str = "dev-admin-token-change-me";
 
 #[derive(Debug, Clone)]
 pub struct CentrePaths {
     pub program_data: PathBuf,
     pub data_dir: PathBuf,
-    pub pg_data: PathBuf,
+    pub database_file: PathBuf,
     pub runtime_env: PathBuf,
     pub log_dir: PathBuf,
 }
@@ -43,55 +39,11 @@ impl CentrePaths {
         Self {
             program_data: root.clone(),
             data_dir: root.join("data"),
-            pg_data: root.join("pgdata"),
+            database_file: root.join("centre.db"),
             runtime_env: root.join("runtime.env"),
             log_dir: root.join("logs"),
         }
     }
-}
-
-fn resource_dir() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let res = dir.join("resources");
-            if res.is_dir() {
-                return Some(res);
-            }
-            // Dev: src-tauri/resources next to target
-            let cand = dir
-                .join("../../../centre/apps/centre-manager/src-tauri/resources")
-                .canonicalize()
-                .ok();
-            if let Some(p) = cand {
-                if p.is_dir() {
-                    return Some(p);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn pgsql_bin_dir() -> Option<PathBuf> {
-    let res = resource_dir()?;
-    let candidates = [
-        res.join("pgsql").join("bin"),
-        res.join("pgsql").join("pgsql").join("bin"),
-    ];
-    candidates.into_iter().find(|p| p.join("pg_ctl.exe").is_file() || p.join("pg_ctl").is_file())
-}
-
-fn pg_tool(name: &str) -> Option<PathBuf> {
-    let bin = pgsql_bin_dir()?;
-    let windows = bin.join(format!("{name}.exe"));
-    if windows.is_file() {
-        return Some(windows);
-    }
-    let unix = bin.join(name);
-    if unix.is_file() {
-        return Some(unix);
-    }
-    None
 }
 
 /// Resolve centre-runtime binary: env, sibling of Manager, Tauri sidecar naming, PATH.
@@ -172,7 +124,6 @@ fn ensure_dirs(paths: &CentrePaths) -> Result<(), String> {
     for d in [
         &paths.program_data,
         &paths.data_dir,
-        &paths.pg_data,
         &paths.log_dir,
         &paths.data_dir.join("sync"),
         &paths.data_dir.join("backups"),
@@ -183,10 +134,24 @@ fn ensure_dirs(paths: &CentrePaths) -> Result<(), String> {
     Ok(())
 }
 
+fn sqlite_url(path: &Path) -> String {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let text = absolute.to_string_lossy().replace('\\', "/");
+    if text.starts_with('/') {
+        format!("sqlite://{text}")
+    } else {
+        format!("sqlite:///{text}")
+    }
+}
+
 fn write_runtime_env(paths: &CentrePaths) -> Result<(), String> {
-    let database_url = format!(
-        "postgres://{PG_USER}:{PG_PASSWORD}@127.0.0.1:{PG_PORT}/{PG_DB}"
-    );
+    let database_url = sqlite_url(&paths.database_file);
     let admin = std::env::var("CENTRE_ADMIN_TOKEN")
         .or_else(|_| std::env::var("ADMIN_TOKEN"))
         .unwrap_or_else(|_| ADMIN_TOKEN_DEFAULT.into());
@@ -231,203 +196,9 @@ RUST_LOG=info,centre_runtime=info
     Ok(())
 }
 
-fn run_cmd(bin: &Path, args: &[&str], env_extra: &[(&str, String)]) -> Result<String, String> {
-    let mut cmd = Command::new(bin);
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in env_extra {
-        cmd.env(k, v);
-    }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("{} {}: {e}", bin.display(), args.join(" ")))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    if !out.status.success() {
-        return Err(format!(
-            "{} {} failed: {stderr}{stdout}",
-            bin.display(),
-            args.join(" ")
-        ));
-    }
-    Ok(format!("{stdout}{stderr}"))
-}
-
-fn pg_is_ready() -> bool {
-    let Some(bin) = pg_tool("pg_isready") else {
-        return false;
-    };
-    run_cmd(
-        &bin,
-        &[
-            "-h",
-            "127.0.0.1",
-            "-p",
-            &PG_PORT.to_string(),
-            "-U",
-            PG_USER,
-            "-d",
-            PG_DB,
-        ],
-        &[("PGPASSWORD", PG_PASSWORD.into())],
-    )
-    .is_ok()
-}
-
-fn ensure_postgres(paths: &CentrePaths) -> Result<Value, String> {
-    let Some(pg_ctl) = pg_tool("pg_ctl") else {
-        return Ok(json!({
-            "bundled": false,
-            "running": false,
-            "note": "Portable PostgreSQL not bundled; using system DATABASE_URL if Runtime is already configured.",
-        }));
-    };
-
-    let initdb = pg_tool("initdb").ok_or_else(|| "initdb missing from portable pgsql".to_string())?;
-    let psql = pg_tool("psql").ok_or_else(|| "psql missing from portable pgsql".to_string())?;
-
-    let pg_version = paths.pg_data.join("PG_VERSION");
-    if !pg_version.is_file() {
-        // Fresh cluster
-        let _ = fs::remove_dir_all(&paths.pg_data);
-        fs::create_dir_all(&paths.pg_data).map_err(|e| e.to_string())?;
-        run_cmd(
-            &initdb,
-            &[
-                "-D",
-                paths.pg_data.to_str().unwrap_or("."),
-                "-U",
-                "postgres",
-                "-A",
-                "trust",
-                "--locale=C",
-                "--encoding=UTF8",
-            ],
-            &[],
-        )?;
-
-        // Listen only on localhost; custom port
-        let conf = paths.pg_data.join("postgresql.conf");
-        let mut conf_body = fs::read_to_string(&conf).unwrap_or_default();
-        conf_body.push_str(&format!(
-            "\nlisten_addresses = '127.0.0.1'\nport = {PG_PORT}\n"
-        ));
-        fs::write(&conf, conf_body).map_err(|e| e.to_string())?;
-    }
-
-    if !pg_is_ready() {
-        let log = paths.log_dir.join("postgres.log");
-        let _ = run_cmd(
-            &pg_ctl,
-            &[
-                "start",
-                "-D",
-                paths.pg_data.to_str().unwrap_or("."),
-                "-l",
-                log.to_str().unwrap_or("postgres.log"),
-                "-w",
-            ],
-            &[],
-        );
-        // Wait briefly for ready (trust auth as postgres superuser)
-        for _ in 0..20 {
-            if let Some(ready) = pg_tool("pg_isready") {
-                if run_cmd(
-                    &ready,
-                    &["-h", "127.0.0.1", "-p", &PG_PORT.to_string()],
-                    &[],
-                )
-                .is_ok()
-                {
-                    break;
-                }
-            }
-            std::thread::sleep(Duration::from_millis(250));
-        }
-    }
-
-    // Ensure role + database (idempotent)
-    let _ = run_cmd(
-        &psql,
-        &[
-            "-h",
-            "127.0.0.1",
-            "-p",
-            &PG_PORT.to_string(),
-            "-U",
-            "postgres",
-            "-d",
-            "postgres",
-            "-v",
-            "ON_ERROR_STOP=1",
-            "-c",
-            &format!(
-                "DO $$ BEGIN \
-                   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{PG_USER}') THEN \
-                     CREATE ROLE {PG_USER} LOGIN PASSWORD '{PG_PASSWORD}'; \
-                   END IF; \
-                 END $$; \
-                 SELECT 'ok' WHERE EXISTS (SELECT FROM pg_database WHERE datname = '{PG_DB}') \
-                 UNION ALL \
-                 SELECT NULL WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{PG_DB}');"
-            ),
-        ],
-        &[],
-    );
-
-    // Create DB if missing
-    let exists = run_cmd(
-        &psql,
-        &[
-            "-h",
-            "127.0.0.1",
-            "-p",
-            &PG_PORT.to_string(),
-            "-U",
-            "postgres",
-            "-d",
-            "postgres",
-            "-tAc",
-            &format!("SELECT 1 FROM pg_database WHERE datname='{PG_DB}'"),
-        ],
-        &[],
-    )
-    .unwrap_or_default();
-    if !exists.contains('1') {
-        run_cmd(
-            &psql,
-            &[
-                "-h",
-                "127.0.0.1",
-                "-p",
-                &PG_PORT.to_string(),
-                "-U",
-                "postgres",
-                "-d",
-                "postgres",
-                "-c",
-                &format!("CREATE DATABASE {PG_DB} OWNER {PG_USER};"),
-            ],
-            &[],
-        )?;
-    }
-
-    Ok(json!({
-        "bundled": true,
-        "running": true,
-        "port": PG_PORT,
-        "database": PG_DB,
-        "data_dir": paths.pg_data.display().to_string(),
-    }))
-}
-
 #[cfg(windows)]
 fn service_running() -> bool {
-    let out = Command::new("sc")
-        .args(["query", SERVICE_NAME])
-        .output();
+    let out = Command::new("sc").args(["query", SERVICE_NAME]).output();
     match out {
         Ok(o) => String::from_utf8_lossy(&o.stdout).contains("RUNNING"),
         Err(_) => false,
@@ -495,18 +266,15 @@ async fn wait_health(timeout_ms: u64) -> bool {
     false
 }
 
-/// Ensure ProgramData, portable Postgres (if bundled), runtime.env, and Runtime are up.
+/// Ensure ProgramData, runtime.env, and Runtime are up. Runtime opens the SQLite file itself.
 pub async fn ensure_stack() -> Result<Value, String> {
     let paths = CentrePaths::resolve();
     ensure_dirs(&paths)?;
     write_runtime_env(&paths)?;
 
-    let pg = ensure_postgres(&paths).unwrap_or_else(|e| {
-        json!({
-            "bundled": pgsql_bin_dir().is_some(),
-            "running": false,
-            "error": e,
-        })
+    let database = json!({
+        "engine": "sqlite",
+        "file": paths.database_file.display().to_string(),
     });
 
     if crate::runtime_client::health().await.is_ok() {
@@ -518,7 +286,7 @@ pub async fn ensure_stack() -> Result<Value, String> {
                 "data_dir": paths.data_dir.display().to_string(),
                 "runtime_env": paths.runtime_env.display().to_string(),
             },
-            "postgres": pg,
+            "database": database,
             "runtime": { "mode": "existing", "healthy": true },
             "message": "Exam service is already running.",
         }));
@@ -550,7 +318,7 @@ pub async fn ensure_stack() -> Result<Value, String> {
             "data_dir": paths.data_dir.display().to_string(),
             "runtime_env": paths.runtime_env.display().to_string(),
         },
-        "postgres": pg,
+        "database": database,
         "runtime": {
             "mode": mode,
             "path": bin.display().to_string(),
@@ -573,9 +341,8 @@ pub fn stack_status() -> Value {
             "program_data": paths.program_data.display().to_string(),
             "data_dir": paths.data_dir.display().to_string(),
             "runtime_env": paths.runtime_env.display().to_string(),
-            "pg_data": paths.pg_data.display().to_string(),
+            "database_file": paths.database_file.display().to_string(),
         },
-        "pgsql_bundled": pgsql_bin_dir().is_some(),
         "runtime_binary": resolve_runtime_binary().ok().map(|p| p.display().to_string()),
         "service_running": service_running(),
     })

@@ -4,9 +4,7 @@ use centre_core::{AdminRuntimeOverview, PHASE_LABEL, SERVICE_NAME};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::ops::{
-    attendance_camera_enabled, exam_fullscreen_enabled, put_centre_setting_bool,
-};
+use crate::ops::{attendance_camera_enabled, exam_fullscreen_enabled, put_centre_setting_bool};
 use crate::routes::health::check_database;
 use crate::routes::ops::OpsError;
 use crate::state::AppState;
@@ -34,10 +32,7 @@ pub async fn runtime_overview(
 }
 
 /// Gracefully stop Runtime, then re-launch the same binary (same args / cwd).
-pub async fn runtime_restart(
-    _auth: AdminAuth,
-    State(state): State<AppState>,
-) -> Json<Value> {
+pub async fn runtime_restart(_auth: AdminAuth, State(state): State<AppState>) -> Json<Value> {
     tracing::warn!(
         instance_id = %state.instance_id,
         "admin requested Runtime restart"

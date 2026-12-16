@@ -61,7 +61,10 @@ impl axum::response::IntoResponse for BackupError {
     fn into_response(self) -> axum::response::Response {
         (
             self.status,
-            Json(cbt_common::error::ApiErrorBody::new(self.code, &self.message)),
+            Json(cbt_common::error::ApiErrorBody::new(
+                self.code,
+                &self.message,
+            )),
         )
             .into_response()
     }

@@ -163,7 +163,11 @@ async fn admin_delete(path: &str) -> Result<Value, String> {
     admin_send(reqwest::Method::DELETE, path, None).await
 }
 
-async fn admin_send(method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<Value, String> {
+async fn admin_send(
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, String> {
     let url = format!("{}{path}", base_url());
     let mut req = client()
         .await?
@@ -324,7 +328,10 @@ pub async fn exam_candidate_action(
     .await
 }
 
-pub async fn exam_candidate_start(exam_id: String, candidate_number: String) -> Result<Value, String> {
+pub async fn exam_candidate_start(
+    exam_id: String,
+    candidate_number: String,
+) -> Result<Value, String> {
     admin_post(
         &format!("/v1/admin/exams/{exam_id}/candidate-start"),
         &serde_json::json!({ "candidate_number": candidate_number }),
@@ -336,7 +343,10 @@ pub async fn workstations_list() -> Result<Value, String> {
     admin_get("/v1/admin/workstations").await
 }
 
-pub async fn workstation_assign(workstation_id: String, exam_id: Option<String>) -> Result<Value, String> {
+pub async fn workstation_assign(
+    workstation_id: String,
+    exam_id: Option<String>,
+) -> Result<Value, String> {
     admin_post(
         &format!("/v1/admin/workstations/{workstation_id}/assign"),
         &serde_json::json!({ "exam_id": exam_id }),
@@ -380,7 +390,10 @@ pub async fn hardware_diagnose(device_id: String, status: String) -> Result<Valu
     .await
 }
 
-pub async fn incidents_list(exam_id: Option<String>, status: Option<String>) -> Result<Value, String> {
+pub async fn incidents_list(
+    exam_id: Option<String>,
+    status: Option<String>,
+) -> Result<Value, String> {
     let mut path = "/v1/admin/incidents".to_string();
     let mut qs = Vec::new();
     if let Some(id) = exam_id.filter(|s| !s.is_empty()) {

@@ -100,7 +100,9 @@ pub async fn tauri_check(
         .send()
         .await
     {
-        Ok(res) if res.status().as_u16() == 204 => axum::http::StatusCode::NO_CONTENT.into_response(),
+        Ok(res) if res.status().as_u16() == 204 => {
+            axum::http::StatusCode::NO_CONTENT.into_response()
+        }
         Ok(res) if res.status().is_success() => match res.json::<Value>().await {
             Ok(body) => Json(body).into_response(),
             Err(e) => (

@@ -5,8 +5,7 @@
     ],
     "resources": {
       "../../../installers/windows/configure-firewall.ps1": "installers/configure-firewall.ps1",
-      "../../../installers/windows/install-centre-stack.ps1": "installers/install-centre-stack.ps1",
-      "resources/pgsql": "pgsql"
+      "../../../installers/windows/install-centre-stack.ps1": "installers/install-centre-stack.ps1"
     },
     "windows": {
       "nsis": {

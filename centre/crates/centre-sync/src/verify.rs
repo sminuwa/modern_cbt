@@ -60,8 +60,8 @@ pub fn verify_ed25519(
     let pk_arr: [u8; 32] = pk_bytes
         .try_into()
         .map_err(|_| anyhow::anyhow!("public key must be 32 bytes"))?;
-    let verifying = VerifyingKey::from_bytes(&pk_arr)
-        .map_err(|e| anyhow::anyhow!("bad verifying key: {e}"))?;
+    let verifying =
+        VerifyingKey::from_bytes(&pk_arr).map_err(|e| anyhow::anyhow!("bad verifying key: {e}"))?;
 
     let sig_bytes = B64
         .decode(signature_b64)

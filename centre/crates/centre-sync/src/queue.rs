@@ -27,7 +27,11 @@ pub struct OutboundRecord {
     pub updated_at: String,
 }
 
-pub fn enqueue_outbound(event_id: Uuid, entity_type: impl Into<String>, payload: Value) -> OutboundRecord {
+pub fn enqueue_outbound(
+    event_id: Uuid,
+    entity_type: impl Into<String>,
+    payload: Value,
+) -> OutboundRecord {
     let now = Utc::now().to_rfc3339();
     OutboundRecord {
         event_id,

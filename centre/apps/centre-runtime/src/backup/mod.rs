@@ -4,10 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
+use base64::Engine;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::PgPool;
+use sqlx::{Column, Row, SqlitePool};
 use uuid::Uuid;
 
 use crate::ops::store::candidates_writing_count;
@@ -97,29 +98,64 @@ fn dir_size(path: &Path) -> u64 {
     total
 }
 
-async fn dump_table(pool: &PgPool, table: &str) -> Result<Value> {
-    // Filter inbound package envelopes so we never archive paper payloads.
+async fn dump_table(pool: &SqlitePool, table: &str) -> Result<Value> {
+    if !TABLE_ALLOWLIST.contains(&table) {
+        return Err(anyhow!("Table `{table}` is not allowed in backup."));
+    }
     let sql = if table == "sync_inbound_events" {
         format!(
-            "SELECT COALESCE(json_agg(row_to_json(t)), '[]'::json) \
-             FROM (SELECT * FROM {table} WHERE entity_type <> 'examination_package' ORDER BY 1) t"
+            "SELECT * FROM {table} WHERE entity_type <> 'examination_package' ORDER BY event_id"
         )
     } else if table == "sync_audit" {
-        format!(
-            "SELECT COALESCE(json_agg(row_to_json(t)), '[]'::json) \
-             FROM (SELECT * FROM {table} ORDER BY id) t"
-        )
+        format!("SELECT * FROM {table} ORDER BY id")
     } else {
-        format!(
-            "SELECT COALESCE(json_agg(row_to_json(t)), '[]'::json) \
-             FROM (SELECT * FROM {table}) t"
-        )
+        format!("SELECT * FROM {table}")
     };
-    let row: (Value,) = sqlx::query_as(&sql)
-        .fetch_one(pool)
+    let rows = sqlx::query(&sql)
+        .fetch_all(pool)
         .await
         .with_context(|| format!("dump {table}"))?;
-    Ok(row.0)
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        out.push(sqlite_row_to_json(row));
+    }
+    Ok(Value::Array(out))
+}
+
+fn sqlite_row_to_json(row: &sqlx::sqlite::SqliteRow) -> Value {
+    let mut map = serde_json::Map::new();
+    for (i, col) in row.columns().iter().enumerate() {
+        map.insert(col.name().to_string(), row_value(row, i));
+    }
+    Value::Object(map)
+}
+
+fn row_value(row: &sqlx::sqlite::SqliteRow, index: usize) -> Value {
+    // `try_get::<i64>` turns SQL NULL into 0, which then violates foreign keys on restore.
+    // Option decode is None only for NULL. Uuid values are blobs inside TEXT columns, so
+    // they are accepted only after text and number decodes refuse them.
+    if let Ok(Some(value)) = row.try_get::<Option<i64>, _>(index) {
+        return json!(value);
+    }
+    if let Ok(Some(value)) = row.try_get::<Option<f64>, _>(index) {
+        return json!(value);
+    }
+    if let Ok(Some(text)) = row.try_get::<Option<String>, _>(index) {
+        let trimmed = text.trim_start();
+        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            return serde_json::from_str(&text).unwrap_or(Value::String(text));
+        }
+        return Value::String(text);
+    }
+    if let Ok(Some(bytes)) = row.try_get::<Option<Vec<u8>>, _>(index) {
+        if let Ok(id) = Uuid::from_slice(&bytes) {
+            return json!({ "$uuid": id.to_string() });
+        }
+        return json!({
+            "$blob": base64::engine::general_purpose::STANDARD.encode(bytes)
+        });
+    }
+    Value::Null
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<Vec<String>> {
@@ -143,7 +179,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<Vec<String>> {
 }
 
 pub async fn create_backup(
-    pool: &PgPool,
+    pool: &SqlitePool,
     centre_data_dir: &str,
     runtime_version: &str,
     notes: Option<String>,
@@ -203,9 +239,15 @@ pub async fn create_backup(
         notes,
         bytes: 0,
     };
-    fs::write(root.join("manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
+    fs::write(
+        root.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
     manifest.bytes = dir_size(&root);
-    fs::write(root.join("manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
+    fs::write(
+        root.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
 
     Ok(manifest)
 }
@@ -280,10 +322,14 @@ pub fn delete_backup(centre_data_dir: &str, id: &str) -> Result<()> {
         return Err(anyhow!("Backup `{id}` not found."));
     }
     // Safety: only delete under backups/
-    let root = backups_root(centre_data_dir).canonicalize().unwrap_or_else(|_| backups_root(centre_data_dir));
+    let root = backups_root(centre_data_dir)
+        .canonicalize()
+        .unwrap_or_else(|_| backups_root(centre_data_dir));
     let canon = path.canonicalize().unwrap_or(path.clone());
     if !canon.starts_with(&root) {
-        return Err(anyhow!("Refusing to delete path outside backups directory."));
+        return Err(anyhow!(
+            "Refusing to delete path outside backups directory."
+        ));
     }
     fs::remove_dir_all(&canon)?;
     Ok(())
@@ -296,31 +342,86 @@ pub fn read_manifest(centre_data_dir: &str, id: &str) -> Result<BackupManifest> 
     Ok(serde_json::from_str(&raw)?)
 }
 
-async fn restore_table(pool: &PgPool, table: &str, rows: &Value) -> Result<u64> {
+async fn restore_table(pool: &SqlitePool, table: &str, rows: &Value) -> Result<u64> {
     let arr = rows.as_array().cloned().unwrap_or_default();
     if arr.is_empty() {
         return Ok(0);
     }
-    // Allowlisted table names only — never interpolate untrusted identifiers.
     if !TABLE_ALLOWLIST.contains(&table) {
         return Err(anyhow!("Table `{table}` is not allowed in restore."));
     }
-    let sql = format!(
-        "INSERT INTO {table} SELECT * FROM jsonb_populate_recordset(NULL::{table}, $1::jsonb)"
-    );
-    let result = sqlx::query(&sql)
-        .bind(rows)
-        .execute(pool)
-        .await
-        .with_context(|| format!("insert into {table}"))?;
-    Ok(result.rows_affected())
+    let mut inserted = 0u64;
+    for row in arr {
+        let Some(obj) = row.as_object() else {
+            continue;
+        };
+        let cols: Vec<&str> = obj
+            .keys()
+            .map(String::as_str)
+            .filter(|name| name.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+            .collect();
+        if cols.is_empty() {
+            continue;
+        }
+        let placeholders: Vec<String> = (1..=cols.len()).map(|i| format!("?{i}")).collect();
+        let sql = format!(
+            "INSERT INTO {table} ({}) VALUES ({})",
+            cols.join(", "),
+            placeholders.join(", ")
+        );
+        let mut query = sqlx::query(&sql);
+        for col in &cols {
+            query = bind_json_value(query, &obj[*col]);
+        }
+        query
+            .execute(pool)
+            .await
+            .with_context(|| format!("insert into {table}"))?;
+        inserted += 1;
+    }
+    Ok(inserted)
 }
 
-pub async fn restore_backup(
-    pool: &PgPool,
-    centre_data_dir: &str,
-    id: &str,
-) -> Result<Value> {
+fn bind_json_value<'q>(
+    query: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
+    value: &'q Value,
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
+    match value {
+        Value::Null => query.bind(None::<String>),
+        Value::Bool(v) => query.bind(if *v { "true" } else { "false" }),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                query.bind(i)
+            } else {
+                query.bind(n.as_f64())
+            }
+        }
+        Value::String(s) => query.bind(s.as_str()),
+        Value::Object(map) if map.len() == 1 && map.contains_key("$uuid") => {
+            match map
+                .get("$uuid")
+                .and_then(|v| v.as_str())
+                .and_then(|text| Uuid::parse_str(text).ok())
+            {
+                Some(id) => query.bind(id),
+                None => query.bind(Value::Object(map.clone()).to_string()),
+            }
+        }
+        Value::Object(map) if map.len() == 1 && map.contains_key("$blob") => {
+            match map
+                .get("$blob")
+                .and_then(|v| v.as_str())
+                .and_then(|text| base64::engine::general_purpose::STANDARD.decode(text).ok())
+            {
+                Some(bytes) => query.bind(bytes),
+                None => query.bind(Value::Object(map.clone()).to_string()),
+            }
+        }
+        other => query.bind(other.to_string()),
+    }
+}
+
+pub async fn restore_backup(pool: &SqlitePool, centre_data_dir: &str, id: &str) -> Result<Value> {
     validate_backup_id(id)?;
     let writing = candidates_writing_count(pool).await?;
     if writing > 0 {
@@ -342,30 +443,32 @@ pub async fn restore_backup(
 
     // Wipe ops tables (keep ability to re-insert sync_packages stubs). Package files on disk
     // are left alone; missing papers must be re-pulled from Cloud.
-    sqlx::query(
-        r#"
-        TRUNCATE TABLE
-            candidate_answer_events,
-            candidate_sessions,
-            attendance_records,
-            exam_incidents,
-            local_exam_candidates,
-            hardware_devices,
-            workstations,
-            local_examinations,
-            sync_outbound_events,
-            sync_inbound_events,
-            sync_audit,
-            sync_checkpoints,
-            centre_settings,
-            centre_profile,
-            sync_packages
-        RESTART IDENTITY CASCADE
-        "#,
-    )
-    .execute(pool)
-    .await
-    .context("truncate before restore")?;
+    // Children first. SQLite has no TRUNCATE; foreign keys are enforced on the pool.
+    for table in [
+        "candidate_answer_events",
+        "candidate_sessions",
+        "attendance_records",
+        "exam_incidents",
+        "local_exam_candidates",
+        "hardware_devices",
+        "workstations",
+        "local_examinations",
+        "sync_outbound_events",
+        "sync_inbound_events",
+        "sync_audit",
+        "sync_checkpoints",
+        "centre_settings",
+        "centre_profile",
+        "sync_packages",
+    ] {
+        if !TABLE_ALLOWLIST.contains(&table) {
+            continue;
+        }
+        sqlx::query(&format!("DELETE FROM {table}"))
+            .execute(pool)
+            .await
+            .with_context(|| format!("clear {table} before restore"))?;
+    }
 
     let mut restored_tables = serde_json::Map::new();
     // Restore order respects FKs: sync_packages before local_examinations, etc.
@@ -421,7 +524,7 @@ pub async fn restore_backup(
 }
 
 async fn restore_packages_metadata(
-    pool: &PgPool,
+    pool: &SqlitePool,
     rows: &Value,
     centre_data_dir: &str,
 ) -> Result<u64> {
@@ -462,7 +565,7 @@ async fn restore_packages_metadata(
         sqlx::query(
             r#"
             INSERT INTO sync_packages (package_id, version, content_sha256, path, status)
-            VALUES ($1, $2, $3, $4, $5)
+            VALUES (?1, ?2, ?3, ?4, ?5)
             ON CONFLICT (package_id) DO UPDATE
               SET version = EXCLUDED.version,
                   content_sha256 = EXCLUDED.content_sha256,

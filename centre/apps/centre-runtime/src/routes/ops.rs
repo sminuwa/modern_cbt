@@ -17,12 +17,11 @@ use uuid::Uuid;
 
 use crate::ops::{
     apply_candidate_session_action, assign_workstation, attendance_today_count,
-    candidates_writing_count, check_in, completed_today_count, create_incident,
-    diagnose_hardware, ensure_live_candidate_session, heartbeat_workstation, join_token_ok,
-    list_active_exams, list_attendance, list_exam_candidates, list_exams, list_hardware,
-    list_incidents, list_workstations, open_incidents_count, register_hardware,
-    register_workstation, resolve_incident, set_exam_readiness, sync_exams_from_packages,
-    CandidateSessionAction,
+    candidates_writing_count, check_in, completed_today_count, create_incident, diagnose_hardware,
+    ensure_live_candidate_session, heartbeat_workstation, join_token_ok, list_active_exams,
+    list_attendance, list_exam_candidates, list_exams, list_hardware, list_incidents,
+    list_workstations, open_incidents_count, register_hardware, register_workstation,
+    resolve_incident, set_exam_readiness, sync_exams_from_packages, CandidateSessionAction,
 };
 use crate::state::AppState;
 
@@ -159,7 +158,9 @@ pub async fn workstations_list(
     _auth: AdminAuth,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, OpsError> {
-    let data = list_workstations(&state.pool).await.map_err(OpsError::from)?;
+    let data = list_workstations(&state.pool)
+        .await
+        .map_err(OpsError::from)?;
     Ok(Json(json!({ "data": data })))
 }
 
@@ -260,9 +261,9 @@ async fn enqueue_attendance_outbound(
     state: &AppState,
     rec: &crate::ops::AttendanceRecord,
 ) -> anyhow::Result<()> {
+    use crate::sync_store::CentreSyncStore;
     use centre_sync::enqueue_centre_event;
-    use crate::sync_store::PgSyncStore;
-    let mut store = PgSyncStore::new(state.pool.clone(), state.sync_data_dir.clone().into());
+    let mut store = CentreSyncStore::new(state.pool.clone(), state.sync_data_dir.clone().into());
     let _ = enqueue_centre_event(
         &mut store,
         "attendance",
@@ -337,7 +338,9 @@ pub async fn ops_overview(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, OpsError> {
     let _ = sync_exams_from_packages(&state.pool).await;
-    let workstations = list_workstations(&state.pool).await.map_err(OpsError::from)?;
+    let workstations = list_workstations(&state.pool)
+        .await
+        .map_err(OpsError::from)?;
     let online = workstations.iter().filter(|w| w.status == "online").count();
     let exams = list_exams(&state.pool).await.map_err(OpsError::from)?;
     let today = attendance_today_count(&state.pool)
@@ -381,11 +384,7 @@ pub async fn incidents_list(
         .or(q.package_id.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let status = q
-        .status
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let status = q.status.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let data = list_incidents(&state.pool, package_id, status)
         .await
         .map_err(OpsError::from)?;
@@ -561,14 +560,13 @@ pub async fn workstation_heartbeat(
 }
 
 pub async fn exams_active(State(state): State<AppState>) -> Result<Json<Value>, OpsError> {
-    let data = list_active_exams(&state.pool).await.map_err(OpsError::from)?;
+    let data = list_active_exams(&state.pool)
+        .await
+        .map_err(OpsError::from)?;
     Ok(Json(json!({ "data": data })))
 }
 
-pub async fn ws_ops(
-    ws: WebSocketUpgrade,
-    State(state): State<AppState>,
-) -> impl IntoResponse {
+pub async fn ws_ops(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_ws(socket, state))
 }
 

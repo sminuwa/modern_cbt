@@ -1,5 +1,4 @@
-# Portable PostgreSQL (Windows)
+# Not used
 
-CI downloads EnterpriseDB Windows x64 binaries (PostgreSQL 16) and extracts so this folder contains `bin/`, `lib/`, and `share/`.
-
-Bundled as Tauri resource `pgsql/` → `$INSTDIR\resources\pgsql\`.
+Centre Runtime stores operations in one SQLite file. This folder is not packaged
+into the installer. Do not download PostgreSQL binaries here.

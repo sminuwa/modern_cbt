@@ -12,11 +12,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::ops::{
-    apply_candidate_session_action, candidate_password_matches, check_in, centre_config_for_candidate,
-    clear_workstation_occupancy, ensure_live_candidate_session, eligible_exams_for_candidate,
-    evaluate_candidate_attempt, find_attendance, find_roster_candidate, latest_candidate_answers,
-    load_candidate_paper, load_roster_meta, persist_candidate_answers, register_workstation,
-    set_workstation_occupancy, update_attendance_camera, CandidateSessionAction,
+    apply_candidate_session_action, candidate_password_matches, centre_config_for_candidate,
+    check_in, clear_workstation_occupancy, eligible_exams_for_candidate,
+    ensure_live_candidate_session, evaluate_candidate_attempt, find_attendance,
+    find_roster_candidate, latest_candidate_answers, load_candidate_paper, load_roster_meta,
+    persist_candidate_answers, register_workstation, set_workstation_occupancy,
+    update_attendance_camera, CandidateSessionAction,
 };
 use crate::routes::ops::OpsError;
 use crate::state::AppState;
@@ -84,9 +85,13 @@ pub async fn login(
 
     let centre_name = state.link.read().await.centre_name.clone();
     let primary = &eligible[0].1;
-    let primary_meta = load_roster_meta(&state.pool, &eligible[0].0.package_id, &primary.candidate_number)
-        .await
-        .map_err(OpsError::from)?;
+    let primary_meta = load_roster_meta(
+        &state.pool,
+        &eligible[0].0.package_id,
+        &primary.candidate_number,
+    )
+    .await
+    .map_err(OpsError::from)?;
     let profile = candidate_profile_json(primary, &primary_meta);
 
     let mut exams: Vec<Value> = Vec::with_capacity(eligible.len());
@@ -512,8 +517,7 @@ pub async fn submit_exam(
         Ok(s) => Some(s),
         Err(err) => {
             let msg = err.to_string();
-            let soft = msg.contains("No active attempt")
-                || msg.contains("not in a live attempt");
+            let soft = msg.contains("No active attempt") || msg.contains("not in a live attempt");
             if soft {
                 tracing::warn!(
                     package_id = %package_id,
@@ -560,11 +564,11 @@ async fn enqueue_answer_outbound(
     entity_type: &str,
     payload: &Value,
 ) -> anyhow::Result<()> {
-    use crate::sync_store::PgSyncStore;
+    use crate::sync_store::CentreSyncStore;
     use centre_sync::{enqueue_centre_event, OutboundStatus, SyncStore};
     use chrono::Utc;
 
-    let mut store = PgSyncStore::new(state.pool.clone(), state.sync_data_dir.clone().into());
+    let mut store = CentreSyncStore::new(state.pool.clone(), state.sync_data_dir.clone().into());
     let envelope = json!({
         "exam_id": package_id,
         "package_id": package_id,
@@ -685,10 +689,9 @@ pub async fn record_attendance(
             .map_err(OpsError::from)?
             {
                 updated
-            } else if let Some(existing) =
-                find_attendance(&state.pool, &package_id, number)
-                    .await
-                    .map_err(OpsError::from)?
+            } else if let Some(existing) = find_attendance(&state.pool, &package_id, number)
+                .await
+                .map_err(OpsError::from)?
             {
                 existing
             } else {
@@ -728,13 +731,7 @@ fn persist_attendance_photo(
         let mime = meta.split(';').next().unwrap_or("image/jpeg");
         (mime.to_string(), data)
     } else {
-        (
-            content_type
-                .unwrap_or("image/jpeg")
-                .trim()
-                .to_string(),
-            raw,
-        )
+        (content_type.unwrap_or("image/jpeg").trim().to_string(), raw)
     };
     let bytes = {
         use base64::Engine;
@@ -758,18 +755,19 @@ fn persist_attendance_photo(
     };
     let safe_cand: String = candidate_number
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let dir = std::path::Path::new(centre_data_dir)
         .join("attendance")
         .join(package_id);
     std::fs::create_dir_all(&dir)?;
-    let file_name = format!(
-        "{}_{}.{}",
-        safe_cand,
-        uuid::Uuid::new_v4(),
-        ext
-    );
+    let file_name = format!("{}_{}.{}", safe_cand, uuid::Uuid::new_v4(), ext);
     let path = dir.join(&file_name);
     std::fs::write(&path, &bytes)?;
     Ok(Some(path.to_string_lossy().to_string()))
@@ -779,9 +777,9 @@ async fn enqueue_attendance_outbound_candidate(
     state: &AppState,
     rec: &crate::ops::AttendanceRecord,
 ) -> anyhow::Result<()> {
-    use crate::sync_store::PgSyncStore;
+    use crate::sync_store::CentreSyncStore;
     use centre_sync::enqueue_centre_event;
-    let mut store = PgSyncStore::new(state.pool.clone(), state.sync_data_dir.clone().into());
+    let mut store = CentreSyncStore::new(state.pool.clone(), state.sync_data_dir.clone().into());
     let _ = enqueue_centre_event(
         &mut store,
         "attendance",

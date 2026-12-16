@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::state::AppState;
-use crate::sync_store::PgSyncStore;
+use crate::sync_store::CentreSyncStore;
 
 #[derive(Debug, Serialize)]
 pub struct SyncStatusResponse {
@@ -73,8 +73,8 @@ fn client_from_creds(creds: &SyncCredentials) -> Result<MasterSyncClient, SyncEr
     .map_err(SyncError::from)
 }
 
-fn store_from_state(state: &AppState) -> PgSyncStore {
-    PgSyncStore::new(state.pool.clone(), state.sync_data_dir.clone().into())
+fn store_from_state(state: &AppState) -> CentreSyncStore {
+    CentreSyncStore::new(state.pool.clone(), state.sync_data_dir.clone().into())
 }
 
 pub async fn status(
@@ -129,19 +129,11 @@ pub async fn status(
     }
     let local_centre_name = state.centre_name().await;
     let interfaces = list_interfaces().unwrap_or_default();
-    let paths = detect_active_paths(
-        &interfaces,
-        guess_gateway().as_deref(),
-        internet_reachable,
-    );
+    let paths = detect_active_paths(&interfaces, guess_gateway().as_deref(), internet_reachable);
     let store = store_from_state(&state);
-    let engine = status_from_store(
-        &store,
-        creds.master_base_url.as_deref(),
-        configured,
-    )
-    .await
-    .map_err(SyncError::from)?;
+    let engine = status_from_store(&store, creds.master_base_url.as_deref(), configured)
+        .await
+        .map_err(SyncError::from)?;
     Ok(Json(SyncStatusResponse {
         engine,
         paths,
@@ -250,8 +242,12 @@ pub async fn credentials_clear(
     clear_sync_credentials(&state.centre_data_dir).map_err(SyncError::from)?;
     // Fall back to env-only credentials after clearing the file.
     let env_only = SyncCredentials {
-        master_base_url: std::env::var("MASTER_BASE_URL").ok().filter(|s| !s.is_empty()),
-        centre_client_id: std::env::var("CENTRE_CLIENT_ID").ok().filter(|s| !s.is_empty()),
+        master_base_url: std::env::var("MASTER_BASE_URL")
+            .ok()
+            .filter(|s| !s.is_empty()),
+        centre_client_id: std::env::var("CENTRE_CLIENT_ID")
+            .ok()
+            .filter(|s| !s.is_empty()),
         centre_client_secret: std::env::var("CENTRE_CLIENT_SECRET")
             .ok()
             .filter(|s| !s.is_empty()),
@@ -359,7 +355,10 @@ pub async fn pull(
         obj.insert("packages_removed".into(), json!(reconcile.removed.len()));
         obj.insert("packages_removed_ids".into(), json!(reconcile.removed));
         obj.insert("packages_kept".into(), json!(reconcile.kept.len()));
-        obj.insert("attempts_reset_packages".into(), json!(attempts_reset_packages));
+        obj.insert(
+            "attempts_reset_packages".into(),
+            json!(attempts_reset_packages),
+        );
         if !roster_errors.is_empty() {
             obj.insert("roster_errors".into(), json!(roster_errors));
         }
@@ -428,9 +427,7 @@ pub struct SyncError {
 
 impl SyncError {
     fn msg(m: impl Into<String>) -> Self {
-        Self {
-            message: m.into(),
-        }
+        Self { message: m.into() }
     }
 }
 

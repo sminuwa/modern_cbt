@@ -29,7 +29,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/updates/{app}", get(updates::check))
         .route("/v1/updates/{app}/tauri", get(updates::tauri_check))
         .route("/v1/workstations/register", post(ops::workstation_register))
-        .route("/v1/workstations/heartbeat", post(ops::workstation_heartbeat))
+        .route(
+            "/v1/workstations/heartbeat",
+            post(ops::workstation_heartbeat),
+        )
         .route("/v1/exams/active", get(ops::exams_active))
         .route("/v1/candidate/login", post(candidate::login))
         .route("/v1/candidate/logout", post(candidate::logout))
@@ -98,12 +101,18 @@ pub fn build_router(state: AppState) -> Router {
             post(ops::workstation_assign),
         )
         .route("/v1/admin/attendance", get(ops::attendance_list))
-        .route("/v1/admin/attendance/check-in", post(ops::attendance_check_in))
+        .route(
+            "/v1/admin/attendance/check-in",
+            post(ops::attendance_check_in),
+        )
         .route(
             "/v1/admin/hardware",
             get(ops::hardware_list).post(ops::hardware_register),
         )
-        .route("/v1/admin/hardware/{id}/diagnose", post(ops::hardware_diagnose))
+        .route(
+            "/v1/admin/hardware/{id}/diagnose",
+            post(ops::hardware_diagnose),
+        )
         .route(
             "/v1/admin/incidents",
             get(ops::incidents_list).post(ops::incidents_create),
@@ -114,7 +123,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/v1/admin/backup/status", get(backup::status))
         .route("/v1/admin/backup", get(backup::list).post(backup::create))
-        .route("/v1/admin/backup/{id}", axum::routing::delete(backup::delete))
+        .route(
+            "/v1/admin/backup/{id}",
+            axum::routing::delete(backup::delete),
+        )
         .route("/v1/admin/backup/{id}/restore", post(backup::restore));
 
     public

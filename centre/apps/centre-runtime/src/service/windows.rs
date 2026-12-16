@@ -86,8 +86,10 @@ fn run_service_body() -> Result<()> {
 }
 
 pub fn install_service() -> Result<()> {
-    let manager =
-        ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE)?;
+    let manager = ServiceManager::local_computer(
+        None::<&str>,
+        ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
+    )?;
 
     let exe = std::env::current_exe().context("current_exe")?;
     let service_info = ServiceInfo {
@@ -103,7 +105,10 @@ pub fn install_service() -> Result<()> {
         account_password: None,
     };
 
-    let service = manager.create_service(&service_info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START)?;
+    let service = manager.create_service(
+        &service_info,
+        ServiceAccess::CHANGE_CONFIG | ServiceAccess::START,
+    )?;
     let _ = service.set_description(SERVICE_DESC);
 
     // Failure recovery: restart after 5s / 15s / 30s
@@ -116,7 +121,8 @@ pub fn install_service() -> Result<()> {
 
 pub fn uninstall_service() -> Result<()> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
-    let service = manager.open_service(SERVICE_NAME, ServiceAccess::DELETE | ServiceAccess::STOP)?;
+    let service =
+        manager.open_service(SERVICE_NAME, ServiceAccess::DELETE | ServiceAccess::STOP)?;
     let _ = service.stop();
     service.delete()?;
     println!("Uninstalled Windows service `{SERVICE_NAME}`.");

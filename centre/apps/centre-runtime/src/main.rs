@@ -9,10 +9,11 @@
 //!
 //! Closing Centre Manager must never stop this process.
 
-mod discovery;
 mod backup;
+mod discovery;
 mod env_load;
 mod ops;
+mod package_key;
 mod routes;
 mod server;
 mod service;

@@ -15,6 +15,7 @@ reqwest = { workspace = true }
 sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"
+aes-gcm = "0.10"
 ed25519-dalek = { version = "2", features = ["std"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tokio = { workspace = true }

@@ -1,10 +1,10 @@
 -- Phase 17 — examination incidents / centre monitoring
 
 CREATE TABLE IF NOT EXISTS exam_incidents (
-    id UUID PRIMARY KEY,
+    id TEXT PRIMARY KEY,
     package_id TEXT NOT NULL,
     candidate_number TEXT,
-    workstation_id UUID,
+    workstation_id TEXT,
     category TEXT NOT NULL,
     description TEXT,
     evidence_uri TEXT,
@@ -12,8 +12,8 @@ CREATE TABLE IF NOT EXISTS exam_incidents (
     status TEXT NOT NULL DEFAULT 'open',
     resolution_notes TEXT,
     resolved_by TEXT,
-    resolved_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    resolved_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE INDEX IF NOT EXISTS exam_incidents_package_idx ON exam_incidents (package_id);
@@ -22,4 +22,4 @@ CREATE INDEX IF NOT EXISTS exam_incidents_created_idx ON exam_incidents (created
 
 INSERT INTO schema_meta (key, value)
 VALUES ('phase', '17-monitoring')
-ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = datetime('now');

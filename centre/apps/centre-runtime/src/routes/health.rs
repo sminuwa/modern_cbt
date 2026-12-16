@@ -1,9 +1,4 @@
-use axum::{
-    extract::State,
-    http::StatusCode,
-    response::Html,
-    Json,
-};
+use axum::{extract::State, http::StatusCode, response::Html, Json};
 use centre_core::{ComponentHealth, PublicStatus, ReadyStatus, PHASE_LABEL, SERVICE_NAME};
 use serde_json::{json, Value};
 
@@ -41,14 +36,12 @@ pub async fn landing(State(state): State<AppState>) -> Html<String> {
         .filter(|s| !s.is_empty())
         .map(html_escape);
     let linked = creds.is_configured();
-    let title = college
-        .as_deref()
-        .unwrap_or(venue.as_str());
+    let title = college.as_deref().unwrap_or(venue.as_str());
     let college_block = match (&college, &college_code) {
-        (Some(name), Some(code)) => format!(
-            r#"<p class="eyebrow">{code}</p><h1>{name}</h1>"#
-        ),
-        (Some(name), None) => format!(r#"<p class="eyebrow">Examination centre</p><h1>{name}</h1>"#),
+        (Some(name), Some(code)) => format!(r#"<p class="eyebrow">{code}</p><h1>{name}</h1>"#),
+        (Some(name), None) => {
+            format!(r#"<p class="eyebrow">Examination centre</p><h1>{name}</h1>"#)
+        }
         _ => format!(r#"<p class="eyebrow">Examination centre</p><h1>{venue}</h1>"#),
     };
     let venue_row = if college.is_some() {
@@ -376,7 +369,7 @@ pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadyStat
     (code, Json(ReadyStatus { ready, database }))
 }
 
-pub async fn check_database(pool: &sqlx::PgPool) -> ComponentHealth {
+pub async fn check_database(pool: &sqlx::SqlitePool) -> ComponentHealth {
     match sqlx::query_scalar::<_, i32>("SELECT 1")
         .fetch_one(pool)
         .await

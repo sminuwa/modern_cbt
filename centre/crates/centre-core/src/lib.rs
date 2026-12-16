@@ -8,6 +8,7 @@ pub use sync_credentials::*;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -44,8 +45,6 @@ impl RuntimeConfig {
             .unwrap_or_else(|_| DEFAULT_PORT.to_string())
             .parse()
             .context("PORT must be a number")?;
-        let database_url = std::env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "postgres://postgres@127.0.0.1:5432/cbt_centre".into());
         let admin_token = std::env::var("ADMIN_TOKEN").unwrap_or_else(|_| {
             "dev-admin-token-change-me".into()
         });
@@ -61,6 +60,7 @@ impl RuntimeConfig {
         let centre_data_dir = std::env::var("CENTRE_DATA_DIR").unwrap_or_else(|_| "./data".into());
         let sync_data_dir = std::env::var("SYNC_DATA_DIR")
             .unwrap_or_else(|_| format!("{centre_data_dir}/sync"));
+        let database_url = resolve_database_url(&centre_data_dir);
         let workstation_join_secret = std::env::var("WORKSTATION_JOIN_SECRET")
             .unwrap_or_else(|_| admin_token.clone());
 
@@ -124,9 +124,9 @@ impl RuntimeConfig {
         format!("http://{}:{}", self.host, self.port)
     }
 
-    /// Refuse non-loopback PostgreSQL hosts so the centre DB is not LAN-exposed by default.
+    /// SQLite files are always local. Remote SQL URLs must stay on loopback.
     pub fn validate_database_host(&self) -> Result<()> {
-        if !self.require_loopback_db {
+        if self.database_url.starts_with("sqlite:") || !self.require_loopback_db {
             return Ok(());
         }
         let parsed = url::Url::parse(&self.database_url).context("DATABASE_URL is not a valid URL")?;
@@ -138,6 +138,32 @@ impl RuntimeConfig {
                 "DATABASE_URL host `{host}` is not loopback; set REQUIRE_LOOPBACK_DB=false only for controlled installs"
             )
         }
+    }
+}
+
+/// Centre operations live in one SQLite file. A `postgres://` URL from an older install is ignored.
+pub fn resolve_database_url(centre_data_dir: &str) -> String {
+    let configured = std::env::var("DATABASE_URL").unwrap_or_default();
+    let configured = configured.trim();
+    if configured.starts_with("sqlite:") {
+        return configured.to_string();
+    }
+    sqlite_file_url(&PathBuf::from(centre_data_dir).join("centre.db"))
+}
+
+pub fn sqlite_file_url(path: &Path) -> String {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let text = absolute.to_string_lossy().replace('\\', "/");
+    if text.starts_with('/') {
+        format!("sqlite://{text}")
+    } else {
+        format!("sqlite:///{text}")
     }
 }
 

@@ -319,7 +319,7 @@ const linkPanelTitle = computed(() =>
 const linkPanelSubtitle = computed(() =>
   centreLinked.value
     ? "Paste new credentials if ICT rotates the Cloud login."
-    : "Paste the client ID and secret from Cloud. Examinations stay locked until this is done.",
+    : "Enter the 6-digit client number and the PIN set in Cloud. Examinations stay locked until this is done.",
 );
 const homeHeadline = computed(() => {
   if (!centreLinked.value) return "Link to Cloud to unlock exams";
@@ -1068,7 +1068,7 @@ const readinessChecks = computed(() => [
     label: "Centre database is healthy",
     detail: dbOk.value
       ? "Local store is responding"
-      : "Portable Postgres starts with the exam service on this PC",
+      : "The centre database is a local file started with the exam service",
     ok: dbOk.value,
   },
   {
@@ -1327,7 +1327,7 @@ async function saveCredentials() {
     if (secret) {
       body.centre_client_secret = secret;
     } else if (!linkForm.value.has_client_secret) {
-      error.value = "Paste the client secret from Cloud.";
+      error.value = "Enter the centre PIN.";
       return;
     }
     const result = await invoke<Record<string, unknown>>("sync_credentials_put", { body });
@@ -3686,7 +3686,7 @@ onUnmounted(() => {
                 <dd>{{ centreLocation }}</dd>
               </div>
               <div v-if="cloudServer">
-                <dt>Client ID</dt>
+                <dt>Client number</dt>
                 <dd class="mono select-all">{{ cloudServer.client_id || "—" }}</dd>
               </div>
             </dl>

@@ -7,7 +7,7 @@ use centre_core::{
     identity_fingerprint, DiscoveryBeacon, RuntimeConfig, SyncCredentials, DISCOVERY_MAGIC,
     PHASE_LABEL, SERVICE_NAME,
 };
-use sqlx::PgPool;
+use sqlx::SqlitePool;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -16,7 +16,7 @@ use crate::shutdown::ShutdownController;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub pool: PgPool,
+    pub pool: SqlitePool,
     pub admin_token: AdminToken,
     pub admin_token_raw: String,
     pub instance_id: Uuid,
@@ -46,7 +46,7 @@ pub struct CentreLinkState {
 
 impl AppState {
     pub fn new(
-        pool: PgPool,
+        pool: SqlitePool,
         config: &RuntimeConfig,
         process_mode: impl Into<String>,
         shutdown: ShutdownController,

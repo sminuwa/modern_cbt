@@ -35,10 +35,7 @@ pub struct ValidateBody {
     pub intent: NetworkIntent,
 }
 
-pub async fn validate(
-    _auth: AdminAuth,
-    Json(body): Json<ValidateBody>,
-) -> Json<NetworkValidation> {
+pub async fn validate(_auth: AdminAuth, Json(body): Json<ValidateBody>) -> Json<NetworkValidation> {
     Json(validate_intent(&body.intent))
 }
 
@@ -65,10 +62,7 @@ pub async fn current_plan(
     Ok(Json(load_applied_plan().map_err(NetworkError::from)?))
 }
 
-pub async fn firewall(
-    _auth: AdminAuth,
-    State(state): State<AppState>,
-) -> Json<FirewallPlan> {
+pub async fn firewall(_auth: AdminAuth, State(state): State<AppState>) -> Json<FirewallPlan> {
     Json(build_firewall_plan(state.port, state.discovery_udp_port))
 }
 

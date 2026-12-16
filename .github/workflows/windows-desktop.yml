@@ -52,14 +52,7 @@ jobs:
       - name: Install frontend deps
         run: npm ci
 
-      - name: Cache portable PostgreSQL binaries
-        if: matrix.all_in_one
-        uses: actions/cache@v4
-        with:
-          path: centre/apps/centre-manager/src-tauri/resources/pgsql-cache
-          key: portable-pgsql-16.16-1-windows-x64
-
-      - name: Assemble all-in-one Runtime + portable Postgres
+      - name: Assemble Centre Runtime sidecar
         if: matrix.all_in_one
         shell: pwsh
         working-directory: ${{ github.workspace }}
@@ -81,56 +74,17 @@ jobs:
           }
           Write-Host "Sidecar staged: $sidecar ($([math]::Round($sidecarSize/1MB,1)) MB)"
 
-          $pgRoot = "centre/apps/centre-manager/src-tauri/resources/pgsql"
-          $pgCache = "centre/apps/centre-manager/src-tauri/resources/pgsql-cache"
-          New-Item -ItemType Directory -Force -Path $pgCache | Out-Null
-          $zipName = "postgresql-16.16-1-windows-x64-binaries.zip"
-          $zipPath = Join-Path $pgCache $zipName
-          $uri = "https://get.enterprisedb.com/postgresql/$zipName"
-          if (-not (Test-Path $zipPath) -or (Get-Item $zipPath).Length -lt 50MB) {
-            Write-Host "Downloading portable PostgreSQL 16.16 ($uri)…"
-            Invoke-WebRequest -Uri $uri -OutFile $zipPath
-          } else {
-            Write-Host "Using cached $zipPath ($([math]::Round((Get-Item $zipPath).Length/1MB,1)) MB)"
-          }
-          if ((Get-Item $zipPath).Length -lt 50MB) {
-            throw "PostgreSQL zip download failed or truncated: $zipPath"
-          }
-
-          $extract = Join-Path $pgCache "extract"
-          if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
-          Expand-Archive -Path $zipPath -DestinationPath $extract -Force
-
-          # EDB zip root is usually "pgsql/"
-          $srcPgsql = Join-Path $extract "pgsql"
-          if (-not (Test-Path (Join-Path $srcPgsql "bin\pg_ctl.exe"))) {
-            $found = Get-ChildItem -Path $extract -Recurse -Filter "pg_ctl.exe" | Select-Object -First 1
-            if (-not $found) { throw "pg_ctl.exe not found in PostgreSQL zip" }
-            $srcPgsql = $found.Directory.Parent.FullName
-          }
-
-          if (Test-Path $pgRoot) { Remove-Item -Recurse -Force $pgRoot }
-          New-Item -ItemType Directory -Force -Path $pgRoot | Out-Null
-          Copy-Item -Path (Join-Path $srcPgsql "*") -Destination $pgRoot -Recurse -Force
-          foreach ($need in @("bin\pg_ctl.exe", "bin\initdb.exe", "bin\postgres.exe", "bin\psql.exe")) {
-            $p = Join-Path $pgRoot $need
-            if (-not (Test-Path $p)) { throw "Missing portable Postgres file: $p" }
-          }
-          Write-Host "Portable PostgreSQL staged under $pgRoot"
-          Get-ChildItem $pgRoot | Select-Object Name
-
-      - name: Verify all-in-one inputs before Tauri bundle
+      - name: Verify Manager bundle inputs
         if: matrix.all_in_one
         shell: pwsh
         working-directory: ${{ github.workspace }}
         run: |
           $ErrorActionPreference = "Stop"
           $sidecar = "centre/apps/centre-manager/src-tauri/binaries/centre-runtime-x86_64-pc-windows-msvc.exe"
-          $pgCtl = "centre/apps/centre-manager/src-tauri/resources/pgsql/bin/pg_ctl.exe"
           $stack = "centre/installers/windows/install-centre-stack.ps1"
           $hooks = "centre/apps/centre-manager/src-tauri/windows/hooks.nsh"
-          foreach ($p in @($sidecar, $pgCtl, $stack, $hooks)) {
-            if (-not (Test-Path $p)) { throw "All-in-one precondition missing: $p" }
+          foreach ($p in @($sidecar, $stack, $hooks)) {
+            if (-not (Test-Path $p)) { throw "Installer precondition missing: $p" }
             Write-Host "OK $p"
           }
 
@@ -157,31 +111,16 @@ jobs:
             }
           }
 
-      - name: Verify release contains Runtime + Postgres
+      - name: Verify release contains Runtime sidecar
         if: matrix.all_in_one
         shell: pwsh
         working-directory: ${{ github.workspace }}
         run: |
           $ErrorActionPreference = "Stop"
-          # Sidecar is copied next to the Manager binary for NSIS/MSI packaging.
           $runtime = Get-ChildItem -Path "target/release","${{ matrix.path }}/src-tauri/target/release" `
             -Filter "centre-runtime.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $runtime) { throw "Bundled centre-runtime.exe missing from release output" }
           Write-Host "OK Runtime sidecar: $($runtime.FullName) ($([math]::Round($runtime.Length/1MB,1)) MB)"
-
-          # Resources may live under target/release or only inside the NSIS payload.
-          # Prefer finding pg_ctl anywhere under release; otherwise require a large NSIS setup.
-          $pgCtl = Get-ChildItem -Path "target/release","${{ matrix.path }}/src-tauri/target/release" `
-            -Recurse -Filter "pg_ctl.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          $nsis = Get-ChildItem -Path "target/release/bundle/nsis","${{ matrix.path }}/src-tauri/target/release/bundle/nsis" `
-            -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($pgCtl) {
-            Write-Host "OK portable Postgres tool: $($pgCtl.FullName)"
-          } elseif ($nsis -and $nsis.Length -ge 80MB) {
-            Write-Host "OK all-in-one NSIS size implies Postgres embedded: $($nsis.Name) ($([math]::Round($nsis.Length/1MB,1)) MB)"
-          } else {
-            throw "Portable Postgres not found in release output and NSIS setup is missing/too small"
-          }
 
       - name: Collect artifacts
         shell: pwsh
@@ -207,24 +146,25 @@ jobs:
             Copy-Item $f.FullName -Destination (Join-Path $out $f.Name) -Force
             Write-Host "Collected $($f.Name) ($([math]::Round($f.Length/1MB,1)) MB)"
           }
-          # All-in-one NSIS should be large (Manager + Runtime + Postgres).
           if ("${{ matrix.all_in_one }}" -eq "true") {
             $nsis = Get-ChildItem $out -Filter "*-setup.exe" | Select-Object -First 1
             if (-not $nsis) { throw "NSIS setup.exe missing from artifacts" }
-            if ($nsis.Length -lt 80MB) {
-              throw "NSIS installer too small ($([math]::Round($nsis.Length/1MB,1)) MB) — Postgres/Runtime likely missing. Use the new all-in-one build."
+            if ($nsis.Length -lt 8MB) {
+              throw "NSIS installer too small ($([math]::Round($nsis.Length/1MB,1)) MB) — Runtime sidecar likely missing."
             }
-            Write-Host "All-in-one NSIS size OK: $($nsis.Name) ($([math]::Round($nsis.Length/1MB,1)) MB)"
+            Write-Host "Manager NSIS size OK: $($nsis.Name) ($([math]::Round($nsis.Length/1MB,1)) MB)"
             @"
-          CBT Centre Manager — all-in-one Windows installer
-          Contains: Centre Manager + centre-runtime.exe + portable PostgreSQL 16
+          CBT Centre Manager Windows installer
+          Contains: Centre Manager + centre-runtime.exe
+          Database: SQLite file under %ProgramData%\CBT\centre (created on first run)
+          Exam papers: sealed files, not readable JSON
           Install with the *-setup.exe (NSIS). Run elevated once.
           After install check:
             - %ProgramFiles%\CBT Centre Manager\centre-runtime.exe
-            - %ProgramFiles%\CBT Centre Manager\resources\pgsql\bin\pg_ctl.exe
             - sc query CBTCentreRuntime
             - %ProgramData%\CBT\centre\runtime.env
-          "@ | Set-Content (Join-Path $out "ALL-IN-ONE-README.txt")
+            - %ProgramData%\CBT\centre\centre.db
+          "@ | Set-Content (Join-Path $out "README.txt")
           }
           Get-ChildItem $out
 

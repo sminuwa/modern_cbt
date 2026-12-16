@@ -6,7 +6,7 @@
 
 | App | NSIS (recommended) | MSI | Notes |
 |---|---|---|---|
-| Centre Manager (all-in-one) | `CBT Centre Manager_*_x64-setup.exe` | `CBT Centre Manager_*_x64_en-US.msi` | Includes Runtime sidecar + portable PostgreSQL; NSIS registers `CBTCentreRuntime` |
+| Centre Manager | `CBT Centre Manager_*_x64-setup.exe` | `CBT Centre Manager_*_x64_en-US.msi` | Includes Runtime sidecar. SQLite and sealed exam packages are created on the PC. NSIS registers `CBTCentreRuntime` |
 | Candidate Client | `CBT Candidate Client_*_x64-setup.exe` | `CBT Candidate Client_*_x64_en-US.msi` | Hall PCs only — separate from Manager |
 
 Successful CI run example: [Actions run 49381514059](https://github.com/sminuwa/modern_cbt/actions/runs/49381514059).  
@@ -19,15 +19,13 @@ Also `.sig` files when repo secret `TAURI_SIGNING_PRIVATE_KEY` is set (updater).
 Venue ICT installs **one** NSIS package:
 
 1. Manager UI  
-2. `centre-runtime.exe` (Windows service `CBTCentreRuntime`)  
-3. Portable PostgreSQL 16 under `%PROGRAMDATA%\CBT\centre\pgdata` (port **5433**)
+2. `centre-runtime.exe` (Windows service `CBTCentreRuntime`)
 
-Opening Manager ensures the service is healthy, then ICT links Cloud and downloads exams. Candidate Client stays a separate installer.
+Opening Manager ensures the service is healthy. Runtime opens `%PROGRAMDATA%\CBT\centre\centre.db` (SQLite) and stores exam papers as sealed files. Candidate Client stays a separate installer.
 
 Packaging pieces:
 
 - Sidecar: `centre/apps/centre-manager/src-tauri/binaries/centre-runtime-x86_64-pc-windows-msvc.exe`
-- Postgres tree: `src-tauri/resources/pgsql/`
 - NSIS hooks: `src-tauri/windows/hooks.nsh` → `install-centre-stack.ps1`
 - Overlay config: `src-tauri/tauri.windows.conf.json`
 
@@ -45,7 +43,7 @@ gh run download --name cbt-candidate-client-windows
 
 Or: **Actions → Windows desktop builds → Run workflow**.
 
-CI for Manager additionally builds `centre-runtime`, stages the sidecar, and downloads cached EnterpriseDB PostgreSQL 16 Windows binaries before `tauri build`.
+CI for Manager builds `centre-runtime` and stages it as a sidecar before `tauri build`.
 
 ## Build on a Windows PC
 
@@ -57,7 +55,6 @@ npm ci
 cargo build -p centre-runtime --release
 Copy-Item ..\..\..\target\release\centre-runtime.exe `
   src-tauri\binaries\centre-runtime-x86_64-pc-windows-msvc.exe
-# Stage portable pgsql under src-tauri\resources\pgsql\ (bin\, lib\, share\)
 $env:TAURI_SIGNING_PRIVATE_KEY_PATH = "<repo>\signing\cbt-desktop.key"  # optional
 npm run tauri:build:windows
 # → target\release\bundle\nsis\*.exe  (workspace root target/)

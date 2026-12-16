@@ -31,25 +31,23 @@ pub fn write_chunk(part_path: &Path, offset: u64, chunk: &[u8]) -> Result<u64> {
     Ok(new_len)
 }
 
-pub fn finalize_part(part_path: &Path, final_path: &Path) -> Result<Vec<u8>> {
-    let mut file = File::open(part_path)?;
+pub fn consume_part(part_path: &Path) -> Result<Vec<u8>> {
+    let mut file =
+        File::open(part_path).with_context(|| format!("open {}", part_path.display()))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    if let Some(parent) = final_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(final_path, &bytes)?;
     let _ = fs::remove_file(part_path);
     Ok(bytes)
 }
 
-#[allow(dead_code)]
-pub fn read_package_bytes(sync_dir: &Path, package_id: &str) -> Result<Option<Vec<u8>>> {
-    let path = package_final_path(sync_dir, package_id);
-    if !path.exists() {
-        return Ok(None);
+#[cfg(test)]
+fn finalize_part(part_path: &Path, final_path: &Path) -> Result<Vec<u8>> {
+    let bytes = consume_part(part_path)?;
+    if let Some(parent) = final_path.parent() {
+        fs::create_dir_all(parent)?;
     }
-    Ok(Some(fs::read(path)?))
+    crate::package_seal::write_package_file(final_path, &bytes)?;
+    Ok(bytes)
 }
 
 #[cfg(test)]

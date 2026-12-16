@@ -3,7 +3,6 @@ mod runtime_client;
 
 use cbt_common::EntityId;
 use serde_json::{json, Value};
-use tauri::Manager;
 use tauri_plugin_updater::UpdaterExt;
 
 #[tauri::command]
@@ -19,11 +18,8 @@ fn app_info() -> Value {
 
 #[tauri::command]
 async fn check_desktop_update() -> Result<Value, String> {
-    let body = runtime_client::check_desktop_update(
-        "centre-manager",
-        env!("CARGO_PKG_VERSION"),
-    )
-    .await?;
+    let body =
+        runtime_client::check_desktop_update("centre-manager", env!("CARGO_PKG_VERSION")).await?;
     let mut data = body.get("data").cloned().unwrap_or(body);
     if let Some(obj) = data.as_object_mut() {
         let endpoints = runtime_client::endpoints();
@@ -108,7 +104,7 @@ async fn runtime_start() -> Result<Value, String> {
     runtime_client::runtime_start().await
 }
 
-/// Ensure ProgramData, portable Postgres (if bundled), runtime.env, and Runtime service/process.
+/// Ensure ProgramData, runtime.env, the SQLite file, and the Runtime service/process.
 #[tauri::command]
 async fn ensure_centre_stack() -> Result<Value, String> {
     centre_stack::ensure_stack().await
@@ -247,7 +243,10 @@ async fn workstations_list() -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn workstation_assign(workstation_id: String, exam_id: Option<String>) -> Result<Value, String> {
+async fn workstation_assign(
+    workstation_id: String,
+    exam_id: Option<String>,
+) -> Result<Value, String> {
     runtime_client::workstation_assign(workstation_id, exam_id).await
 }
 
@@ -287,10 +286,7 @@ async fn hardware_diagnose(device_id: String, status: String) -> Result<Value, S
 }
 
 #[tauri::command]
-async fn incidents_list(
-    exam_id: Option<String>,
-    status: Option<String>,
-) -> Result<Value, String> {
+async fn incidents_list(exam_id: Option<String>, status: Option<String>) -> Result<Value, String> {
     runtime_client::incidents_list(exam_id, status).await
 }
 
@@ -340,13 +336,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unmaximize();
-                let _ = window.set_fullscreen(true);
-            }
-            Ok(())
-        })
         .invoke_handler(tauri::generate_handler![
             app_info,
             check_desktop_update,
