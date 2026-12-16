@@ -311,15 +311,16 @@ const centreLocation = computed(() => {
   return parts.length ? parts.join(", ") : null;
 });
 const centreLinked = computed(() => syncConfigured.value);
-/** Like Candidate: unlinked centres always see the login modal until linked. */
-const showLinkPanel = computed(() => !centreLinked.value || showLinkForm.value);
+/** Dismissed Cloud login stays closed across status polls until the operator opens it again. */
+const linkPromptDismissed = ref(false);
+const showLinkPanel = computed(() => showLinkForm.value);
 const linkPanelTitle = computed(() =>
   centreLinked.value ? "Update Cloud login" : "Link this centre to Cloud",
 );
 const linkPanelSubtitle = computed(() =>
   centreLinked.value
     ? "Paste new credentials if ICT rotates the Cloud login."
-    : "Enter the 6-digit client number and the PIN set in Cloud. Examinations stay locked until this is done.",
+    : "Enter the 6-digit client number and the PIN set in Cloud. Close this to check the exam service first. Examinations stay locked until this centre is linked.",
 );
 const homeHeadline = computed(() => {
   if (!centreLinked.value) return "Link to Cloud to unlock exams";
@@ -1123,8 +1124,15 @@ function resolveReadiness(id: string) {
 }
 
 function openCentreLink() {
+  linkPromptDismissed.value = false;
   showLinkForm.value = true;
   loadCredentials({ force: true }).catch(() => {});
+}
+
+function dismissLinkPanel() {
+  if (linkBusy.value) return;
+  showLinkForm.value = false;
+  if (!centreLinked.value) linkPromptDismissed.value = true;
 }
 
 function openExamsOrLink() {
@@ -1306,7 +1314,7 @@ async function loadCredentials(opts?: { force?: boolean }) {
     if (!linkForm.value.has_client_secret) {
       linkForm.value.centre_client_secret = "";
     }
-    if (!creds.configured) {
+    if (!creds.configured && !linkPromptDismissed.value) {
       showLinkForm.value = true;
     }
   } catch {
@@ -1371,6 +1379,7 @@ async function confirmClearCredentials() {
     linkForm.value.centre_client_id = "";
     linkForm.value.centre_client_secret = "";
     linkForm.value.has_client_secret = false;
+    linkPromptDismissed.value = false;
     showLinkForm.value = true;
     linkNotice.value = "Saved login removed.";
     await loadSync();
@@ -4543,9 +4552,9 @@ onUnmounted(() => {
       :form="linkForm"
       :busy="linkBusy"
       :notice="linkNotice"
-      :can-cancel="centreLinked"
+      can-cancel
       @save="saveCredentials"
-      @cancel="showLinkForm = false"
+      @cancel="dismissLinkPanel"
     />
 
     <ConfirmDialog

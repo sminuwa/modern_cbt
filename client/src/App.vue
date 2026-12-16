@@ -284,6 +284,7 @@ const examFrozen = computed(() => step.value === 'exam' && !centreOnline.value)
 let heartbeatTimer: number | undefined
 let connectivityTimer: number | undefined
 let autosaveTimer: number | undefined
+let autosaveSoonTimer: number | undefined
 let countdownTimer: number | undefined
 let examEndsAtMs = 0
 let timeoutSubmitStarted = false
@@ -369,7 +370,24 @@ async function leaveExamChrome() {
   examChromeActive.value = false
 }
 
+function clearScheduledAutosave() {
+  if (autosaveSoonTimer) {
+    window.clearTimeout(autosaveSoonTimer)
+    autosaveSoonTimer = undefined
+  }
+}
+
+/** Wait until the tap has painted, then save. Rapid Next/Previous stays on one request. */
+function scheduleAutosave() {
+  clearScheduledAutosave()
+  autosaveSoonTimer = window.setTimeout(() => {
+    autosaveSoonTimer = undefined
+    void autosave()
+  }, 350)
+}
+
 async function finishExamAndLogout(message: string) {
+  clearScheduledAutosave()
   if (autosaveTimer) {
     window.clearInterval(autosaveTimer)
     autosaveTimer = undefined
@@ -612,6 +630,7 @@ onUnmounted(() => {
   stopCountdown()
   stopAttendanceCamera()
   if (autosaveTimer) window.clearInterval(autosaveTimer)
+  if (autosaveSoonTimer) window.clearTimeout(autosaveSoonTimer)
 })
 
 async function bootstrapCentre() {
@@ -914,7 +933,7 @@ function toggleMarkForReview() {
   if (!currentQuestion.value || examFrozen.value) return
   const key = itemKey(currentQuestion.value, currentIndex.value)
   session.markedForReview[key] = !session.markedForReview[key]
-  void autosave()
+  scheduleAutosave()
 }
 
 async function autosave() {
@@ -1110,7 +1129,20 @@ function goQuestion(idx: number) {
   if (examFrozen.value) return
   if (idx < 0 || idx >= questions.value.length) return
   currentIndex.value = idx
-  void autosave()
+  scheduleAutosave()
+  void nextTick(revealCurrentChip)
+}
+
+function revealCurrentChip() {
+  const chip = document.querySelector<HTMLElement>('.q-chip.current')
+  const scroller = chip?.parentElement
+  if (!chip || !scroller) return
+  const chipRect = chip.getBoundingClientRect()
+  const box = scroller.getBoundingClientRect()
+  if (chipRect.left < box.left) scroller.scrollLeft -= box.left - chipRect.left
+  else if (chipRect.right > box.right) scroller.scrollLeft += chipRect.right - box.right
+  if (chipRect.top < box.top) scroller.scrollTop -= box.top - chipRect.top
+  else if (chipRect.bottom > box.bottom) scroller.scrollTop += chipRect.bottom - box.bottom
 }
 
 function selectOptionByKey(letter: string) {
@@ -1120,7 +1152,7 @@ function selectOptionByKey(letter: string) {
   const match = opts.find((opt: any) => optionLabel(opt).toUpperCase() === letter.toUpperCase())
   if (!match) return false
   session.answers[itemKey(q, currentIndex.value)] = optionLabel(match)
-  void autosave()
+  scheduleAutosave()
   return true
 }
 
@@ -1150,6 +1182,7 @@ function onExamKeydown(e: KeyboardEvent) {
 }
 
 async function resetToLogin() {
+  clearScheduledAutosave()
   stopCountdown()
   stopAttendanceCamera()
   countdownPausedForFreeze = false
@@ -2069,6 +2102,10 @@ async function resetToLogin() {
                 v-for="(opt, idx) in currentOptions"
                 :key="opt.id || `${optionLabel(opt)}-${idx}`"
                 class="opt"
+                :class="{
+                  'is-selected':
+                    session.answers[itemKey(currentQuestion, currentIndex)] === optionLabel(opt),
+                }"
               >
                 <input
                   v-model="session.answers[itemKey(currentQuestion, currentIndex)]"
@@ -2230,7 +2267,21 @@ async function resetToLogin() {
   -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box; }
-body { margin: 0; }
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+html, body {
+  margin: 0;
+  overscroll-behavior: none;
+}
+button, a, .opt, .q-chip, .mark-review {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button, .q-chip, .mark-review, .opt {
+  -webkit-user-select: none;
+  user-select: none;
+}
 ::selection {
   background: color-mix(in srgb, var(--azure) 28%, white);
   color: var(--ink);
@@ -2257,10 +2308,15 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
   position: relative;
   min-height: 100vh;
   min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 2rem 1.25rem;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding:
+    max(1.25rem, env(safe-area-inset-top, 0px))
+    max(1.25rem, env(safe-area-inset-right, 0px))
+    max(1.25rem, env(safe-area-inset-bottom, 0px))
+    max(1.25rem, env(safe-area-inset-left, 0px));
+  overflow: auto;
   background: #cfe4f7;
 }
 .login-backdrop {
@@ -2282,6 +2338,8 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
   position: relative;
   z-index: 1;
   width: min(100%, 28rem);
+  margin-inline: auto;
+  margin-block: auto;
   display: grid;
   justify-items: stretch;
   gap: 0;
@@ -2374,10 +2432,8 @@ h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
   text-align: center;
   padding: 1.85rem 1.55rem 1.45rem;
   border-radius: 1.45rem;
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.97);
   border: 1px solid rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(16px) saturate(1.15);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.9) inset,
     0 24px 50px -28px rgba(20, 49, 90, 0.58);
@@ -2607,10 +2663,15 @@ label.mt { margin-top: 0.85rem; }
   position: relative;
   min-height: 100vh;
   min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 1.75rem 1.25rem 2rem;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding:
+    max(1.25rem, env(safe-area-inset-top, 0px))
+    max(1.25rem, env(safe-area-inset-right, 0px))
+    max(1.5rem, env(safe-area-inset-bottom, 0px))
+    max(1.25rem, env(safe-area-inset-left, 0px));
+  overflow: auto;
   background: #d7e8f8;
 }
 .picker-backdrop {
@@ -2632,6 +2693,8 @@ label.mt { margin-top: 0.85rem; }
   position: relative;
   z-index: 1;
   width: min(100%, 34rem);
+  margin-inline: auto;
+  margin-block: auto;
   display: grid;
   gap: 0.85rem;
   justify-items: stretch;
@@ -2933,6 +2996,9 @@ label.mt { margin-top: 0.85rem; }
   flex-direction: column;
   overflow: auto;
   background: #d7e8f8;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 .instructions-backdrop {
   position: absolute;
@@ -2965,7 +3031,7 @@ label.mt { margin-top: 0.85rem; }
   --hero-top: clamp(1rem, 3.5vh, 2.5rem);
   width: min(100% - 2rem, 56rem);
   margin: 0 auto;
-  padding: var(--hero-top) 0 0.35rem;
+  padding: max(var(--hero-top), env(safe-area-inset-top, 0px)) 0 0.35rem;
   color: #123157;
   text-align: left;
   background: transparent;
@@ -3029,10 +3095,9 @@ label.mt { margin-top: 0.85rem; }
   align-items: center;
   padding: 0.55rem 0.7rem;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.75);
   box-shadow: 0 12px 28px -22px rgba(20, 49, 90, 0.45);
-  backdrop-filter: blur(10px);
 }
 .instructions-candidate-avatar {
   width: 2.55rem;
@@ -3118,10 +3183,8 @@ label.mt { margin-top: 0.85rem; }
   margin: 0;
   padding: 0.85rem 1rem 0.75rem;
   border-radius: 1.1rem;
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.97);
   border: 1px solid rgba(255, 255, 255, 0.75);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 22px 48px -28px rgba(20, 49, 90, 0.5);
 }
 .instructions-card-head {
@@ -3394,8 +3457,7 @@ label.mt { margin-top: 0.85rem; }
   display: grid;
   place-items: center;
   padding: 1.5rem;
-  background: rgba(12, 28, 52, 0.42);
-  backdrop-filter: blur(4px);
+  background: rgba(12, 28, 52, 0.55);
 }
 .centre-freeze-card {
   width: min(100%, 28rem);
@@ -3457,8 +3519,7 @@ label.mt { margin-top: 0.85rem; }
   display: grid;
   place-items: center;
   padding: 1.25rem;
-  background: rgba(7, 24, 51, 0.55);
-  backdrop-filter: blur(2px);
+  background: rgba(7, 24, 51, 0.62);
 }
 .submit-confirm-card {
   width: min(26rem, 100%);
@@ -3493,8 +3554,7 @@ label.mt { margin-top: 0.85rem; }
   display: grid;
   place-items: center;
   padding: 1.25rem;
-  background: rgba(7, 24, 51, 0.55);
-  backdrop-filter: blur(2px);
+  background: rgba(7, 24, 51, 0.62);
 }
 .app-alert-card {
   width: min(24rem, 100%);
@@ -3632,7 +3692,7 @@ label.mt { margin-top: 0.85rem; }
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(4.6rem, 1fr));
   gap: 0.45rem;
 }
 .details-card {
@@ -3843,7 +3903,9 @@ label.mt { margin-top: 0.85rem; }
   cursor: pointer;
   transition: background 160ms ease, border-color 160ms ease, color 160ms ease, transform 160ms ease;
 }
-.q-chip:hover { background: #e8eef6; border-color: #c5d2e3; }
+@media (hover: hover) and (pointer: fine) {
+  .q-chip:hover { background: #e8eef6; border-color: #c5d2e3; }
+}
 .q-chip:active { transform: translateY(1px); }
 .q-chip:focus-visible {
   outline: 2px solid #7eb6ff;
@@ -3957,14 +4019,17 @@ label.mt { margin-top: 0.85rem; }
   z-index: 1;
 }
 .exam-main-bar {
-  padding: 0.85rem 1.35rem;
-  background: rgba(255, 255, 255, 0.92);
+  padding:
+    max(0.85rem, env(safe-area-inset-top, 0px))
+    max(1.35rem, env(safe-area-inset-right, 0px))
+    0.85rem
+    max(1.35rem, env(safe-area-inset-left, 0px));
+  background: rgba(255, 255, 255, 0.97);
   display: flex;
   align-items: center;
   gap: 0.75rem;
   min-width: 0;
   border-bottom: 1px solid rgba(213, 222, 234, 0.55);
-  backdrop-filter: blur(12px);
 }
 .exam-main-brand {
   width: 2.55rem;
@@ -4078,18 +4143,16 @@ label.mt { margin-top: 0.85rem; }
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.9) inset,
     0 22px 48px -30px rgba(11, 30, 75, 0.42);
-  animation: question-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: question-in 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 @keyframes question-in {
   from {
     opacity: 0;
-    transform: translateY(8px);
-    filter: blur(2px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
     transform: none;
-    filter: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -4189,11 +4252,17 @@ label.mt { margin-top: 0.85rem; }
 }
 .opt input {
   position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
   margin: 0;
-  pointer-events: none;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+  appearance: none;
 }
 .opt-radio {
   width: 1rem;
@@ -4218,37 +4287,55 @@ label.mt { margin-top: 0.85rem; }
 }
 .opt-text {
   align-self: center;
+  min-width: 0;
   font-size: 0.92rem;
   line-height: 1.3;
   color: #123157;
   font-weight: 600;
+  overflow-wrap: break-word;
 }
-.opt:hover {
-  border-color: color-mix(in srgb, var(--azure) 40%, #d7e2ef);
-  background: #f7faff;
+@media (hover: hover) and (pointer: fine) {
+  .opt:hover {
+    border-color: color-mix(in srgb, var(--azure) 40%, #d7e2ef);
+    background: #f7faff;
+  }
 }
-.opt:active { transform: translateY(1px); }
+.opt:active { background: #f3f7fd; }
+.opt:focus-within:has(:focus-visible),
 .opt:has(input:focus-visible) {
   outline: 2px solid color-mix(in srgb, var(--azure) 45%, white);
   outline-offset: 2px;
 }
+.opt.is-selected,
 .opt:has(input:checked) {
   border-color: #1a73ff;
   background: #eaf3ff;
   box-shadow: 0 12px 26px -18px rgba(10, 107, 255, 0.55);
 }
+.opt.is-selected:active,
+.opt:has(input:checked):active {
+  background: #eaf3ff;
+}
+.opt.is-selected .opt-radio,
+.opt input:checked + .opt-radio,
 .opt:has(input:checked) .opt-radio {
   border-color: #1a73ff;
   background: #1a73ff;
   box-shadow: inset 0 0 0 3px #fff;
 }
+.opt.is-selected .opt-key,
+.opt input:checked ~ .opt-key,
 .opt:has(input:checked) .opt-key {
   background: #1a73ff;
   color: #fff;
 }
 
 .exam-nav {
-  padding: 0.75rem 1.35rem 1.1rem;
+  padding:
+    0.75rem
+    max(1.35rem, env(safe-area-inset-right, 0px))
+    max(1.1rem, env(safe-area-inset-bottom, 0px))
+    max(1.35rem, env(safe-area-inset-left, 0px));
   border-top: 0;
   background: transparent;
 }
@@ -4346,47 +4433,94 @@ label.mt { margin-top: 0.85rem; }
 }
 .nav-complete { color: var(--ok); font-weight: 650; }
 
-@media (max-width: 960px) {
+@media (max-width: 1180px) {
+  .exam-layout {
+    grid-template-columns: minmax(16.5rem, 19rem) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
   .exam-layout {
     grid-template-columns: 1fr;
-    height: auto;
-    max-height: none;
-    overflow: visible;
-  }
-  .sidebar {
-    height: auto;
-    max-height: none;
-    overflow: visible;
-    border-right: 0;
-    border-bottom: 1px solid #d7e2ef;
-  }
-  .q-nav {
-    overflow: visible;
-  }
-  .q-grid {
-    flex: 0 0 auto;
-    max-height: calc((1.95rem * 6) + (0.32rem * 5) + 0.2rem);
-    grid-template-columns: repeat(10, minmax(0, 1fr));
-  }
-  .cam-frame {
-    max-height: 132px;
+    grid-template-rows: minmax(0, 1fr) auto;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    overflow: hidden;
   }
   .exam-main {
-    height: auto;
-    min-height: 70vh;
+    order: -1;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
   }
-  .exam-stage { padding: 0.85rem 1rem; align-content: start; }
-  .question-card { padding: 0.9rem 0.85rem 0.95rem; border-radius: 14px; }
-  .stem { font-size: 1rem; margin-bottom: 0.6rem; }
-  .exam-main-bar,
-  .exam-nav { padding-left: 1rem; padding-right: 1rem; }
-  .exam-main-bar { flex-wrap: wrap; }
+  .sidebar {
+    order: 0;
+    height: auto;
+    max-height: min(38vh, 16.5rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-right: 0;
+    border-top: 1px solid #d7e2ef;
+    box-shadow: none;
+    padding:
+      0.55rem
+      max(0.75rem, env(safe-area-inset-right, 0px))
+      max(0.65rem, env(safe-area-inset-bottom, 0px))
+      max(0.75rem, env(safe-area-inset-left, 0px));
+    gap: 0.45rem;
+  }
+  .sidebar-top {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+  }
+  .details { display: none; }
+  .profile { flex: 1 1 auto; }
+  .profile-card { padding: 0.4rem 0.55rem; }
+  .photo { width: 2.25rem; height: 2.25rem; border-radius: 0.65rem; font-size: 0.75rem; }
+  .q-nav { overflow: visible; flex: 0 0 auto; }
+  .q-grid {
+    display: flex;
+    flex: 0 0 auto;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    gap: 0.4rem;
+    padding-bottom: 0.15rem;
+    scroll-padding-inline: 0.2rem;
+  }
+  .q-chip {
+    flex: 0 0 2.4rem;
+    width: 2.4rem;
+    min-height: 2.4rem;
+  }
+  .q-legend { display: none; }
+  .cam-strip {
+    margin-top: 0;
+    padding-top: 0.4rem;
+  }
+  .cam-frame {
+    max-height: 84px;
+    aspect-ratio: 16 / 9;
+  }
+  .exam-stage { padding: 0.75rem 0.85rem; align-content: start; min-width: 0; }
+  .question-card { padding: 0.9rem 0.85rem 0.95rem; border-radius: 14px; min-width: 0; }
+  .stem { font-size: 1rem; margin-bottom: 0.6rem; overflow-wrap: break-word; }
+  .exam-main-bar { flex-wrap: wrap; min-width: 0; }
+  .exam-main-bar h2,
+  .exam-main-meta { overflow-wrap: anywhere; }
   .exam-main-divider { display: none; }
   .exam-main-actions {
-    width: 100%;
+    flex: 1 1 100%;
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
     margin-left: 0;
-    justify-content: flex-end;
-    flex-wrap: wrap;
+    justify-content: space-between;
   }
   .exam-nav-shell {
     grid-template-columns: 1fr 1fr;
@@ -4397,6 +4531,82 @@ label.mt { margin-top: 0.85rem; }
   .exam-nav-section:first-child { grid-area: prev; border-left: 0; border-top: 1px solid #e4ebf4; }
   .exam-nav-mid { grid-area: mid; border-left: 0; }
   .exam-nav-section:last-child { grid-area: next; border-top: 1px solid #e4ebf4; }
-  .nav-btn { width: 100%; }
+  .nav-btn { width: 100%; min-height: 2.75rem; }
+}
+
+@media (max-height: 520px) and (min-width: 700px) {
+  .exam-layout {
+    grid-template-columns: minmax(13.5rem, 16.5rem) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+  .exam-main { order: 0; height: 100%; min-height: 0; }
+  .sidebar {
+    order: 0;
+    height: 100%;
+    max-height: none;
+    overflow: hidden;
+    border-top: 0;
+    border-right: 1px solid #d7e2ef;
+    padding: 0.55rem 0.65rem;
+  }
+  .details, .q-legend, .cam-strip { display: none; }
+  .q-nav { overflow: hidden; flex: 1 1 auto; }
+  .q-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    overflow-x: hidden;
+    overflow-y: auto;
+    flex: 1 1 auto;
+    max-height: none;
+  }
+  .q-chip { width: auto; flex: initial; min-height: 1.85rem; }
+  .exam-main-actions { flex: 0 1 auto; width: auto; }
+  .exam-main-divider { display: block; }
+  .exam-stage { padding: 0.35rem 0.7rem; }
+  .question-card { padding: 0.55rem 0.7rem 0.6rem; }
+  .question-card-head { margin-bottom: 0.3rem; }
+  .stem { font-size: 0.92rem; margin-bottom: 0.35rem; }
+  .opt { padding: 0.32rem 0.55rem; }
+  .exam-nav {
+    padding-top: 0.35rem;
+    padding-bottom: max(0.4rem, env(safe-area-inset-bottom, 0px));
+  }
+  .exam-nav-shell { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: none; }
+  .exam-nav-section:first-child,
+  .exam-nav-mid,
+  .exam-nav-section:last-child {
+    grid-area: auto;
+    border-top: 0;
+  }
+  .exam-nav-section + .exam-nav-section { border-left: 1px solid #e4ebf4; }
+  .nav-btn { width: auto; min-height: 2.25rem; }
+}
+
+@media (max-width: 520px) {
+  .login-card { padding: 1.35rem 1rem 1.15rem; }
+  .picker-profile {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .picker-profile-divider { display: none; }
+  .timer-pill { padding: 0.45rem 0.7rem; }
+  .timer-pill-label { display: none; }
+  .submit-exam { min-height: 2.5rem; }
+  .sidebar { max-height: 8.75rem; }
+  .cam-frame, .cam-hint { display: none; }
+  .cam-strip { padding-top: 0.25rem; }
+}
+
+@media (pointer: coarse) {
+  .opt { min-height: 2.85rem; padding: 0.7rem 0.75rem; }
+  .login-input .control,
+  .control,
+  textarea {
+    font-size: 16px;
+  }
+  .btn, .mark-review { min-height: 2.75rem; }
 }
 </style>
